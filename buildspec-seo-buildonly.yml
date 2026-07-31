@@ -1,0 +1,42 @@
+version: 0.2
+
+# Sprint 1.3 — BUILD ONLY (build + validate + push ECR). AUCUN deploiement ECS.
+# Construit une image candidate tracable depuis un commit Git.
+# Requiert (env override au start-build) :
+#   SOURCE_COMMIT = <sha du commit de release>
+#   IMAGE_TAG     = seo-sprint1.3-<shortsha>  (tag NON-PROD)
+# Source = zip S3 genere via `git archive <sha>` (jamais un working tree sale).
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== SEO build-only (commit=$SOURCE_COMMIT tag=$IMAGE_TAG) ==="
+      - test -n "$SOURCE_COMMIT" || (echo "SOURCE_COMMIT manquant"; exit 1)
+      - test -n "$IMAGE_TAG" || (echo "IMAGE_TAG manquant"; exit 1)
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - docker build --build-arg SOURCE_COMMIT="$SOURCE_COMMIT" -t "$ECR:$IMAGE_TAG" -t "$ECR:$SOURCE_COMMIT" .
+      - echo "=== validation artefacts SEO dans l'image ==="
+      - >
+        docker run --rm --entrypoint sh "$ECR:$IMAGE_TAG" -c 'set -e;
+        echo main=$(test -f dist/main.js && echo OK || echo NO);
+        echo prerender=$(test -f dist/modules/prerender/prerender.service.js && echo OK || echo NO);
+        echo sitemap=$(test -f dist/modules/sitemap/sitemap.service.js && echo OK || echo NO);
+        echo salesByKey=$(grep -o "findByIdOrSlug" dist/modules/sales/sales.service.js | head -1);
+        echo catalogueHtml=$(grep -o "catalogueHtml" dist/modules/prerender/prerender.service.js | head -1);
+        echo saleHtml=$(grep -o "saleHtml" dist/modules/prerender/prerender.service.js | head -1)'
+      - echo "=== provenance label ==="
+      - docker inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$ECR:$IMAGE_TAG"
+  post_build:
+    commands:
+      - docker push "$ECR:$IMAGE_TAG"
+      - docker push "$ECR:$SOURCE_COMMIT"
+      - echo "=== DONE tag=$IMAGE_TAG commit=$SOURCE_COMMIT (AUCUN deploiement) ==="

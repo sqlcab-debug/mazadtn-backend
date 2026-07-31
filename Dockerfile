@@ -64,6 +64,13 @@ RUN chown -R nestjs:nodejs /app
 
 USER nestjs
 
+# Build provenance (Sprint 1.3) — lie l'image au commit source (traçabilité).
+# Passer --build-arg SOURCE_COMMIT=<sha> au build. Aucun secret dans les labels.
+ARG SOURCE_COMMIT=unknown
+LABEL org.opencontainers.image.revision=$SOURCE_COMMIT
+LABEL org.opencontainers.image.source="https://github.com/sqlcab-debug/mazadtn-backend"
+ENV SOURCE_COMMIT=$SOURCE_COMMIT
+
 # Expose port
 EXPOSE 3000
 
