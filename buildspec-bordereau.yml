@@ -1,0 +1,31 @@
+version: 0.2
+
+# Bordereau acheteur (Variante A) : template partagé email+PDF + numérotation séquentielle
+# AP-AAAA-NNNNN (gatée INVOICE_AVIS_NUMBERING_ENABLED, défaut OFF) + PDF téléchargeable.
+# 100% additif. Numérotation INERTE tant que le flag n'est pas activé. AUCUN déploiement ici.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== bordereau build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="bordereau-20260726-$(date +%H%M%S)"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation image ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'set -e; echo main=$(test -f dist/main.js && echo OK || echo NO); echo template=$(test -f dist/common/buyer-avis.template.js && echo OK || echo NO); echo logo=$(test -f dist/common/mazadtn-logo.base64.js && echo OK || echo NO); echo logoData=$(grep -o "data:image/png;base64" dist/common/mazadtn-logo.base64.js | head -1); echo qrFn=$(grep -o "buildAvisQrDataUri" dist/common/buyer-avis.template.js | head -1); echo emailQr=$(grep -o "buildAvisQrDataUri" dist/modules/email/email.service.js | head -1); echo pdf=$(grep -o "buildAvisPdf" dist/modules/payments/payments.service.js | head -1); echo pdfRoute=$(grep -o "my/:id/pdf" dist/modules/payments/payments.controller.js | head -1); echo flag=$(grep -o "INVOICE_AVIS_NUMBERING_ENABLED" dist/modules/payments/payments.service.js | head -1)'
+  post_build:
+    commands:
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/bordereau-tag.txt
+      - aws s3 cp /tmp/bordereau-tag.txt "s3://$BUILD_BUCKET/bordereau-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

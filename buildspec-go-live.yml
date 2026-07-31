@@ -1,0 +1,45 @@
+version: 0.2
+
+# GO-LIVE QA - tests UNITAIRES (mock) + E2E reels contre une Postgres JETABLE
+# (jamais la PROD). Secrets de test generes. Aucune image push.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== install ==="
+      - npm install --no-audit --no-fund
+  build:
+    commands:
+      - echo "=== tsc preuve compilation ==="
+      - npx tsc --noEmit -p tsconfig.build.json
+      - echo "=== PHASE 2 tests UNITAIRES mock sans DB ==="
+      - npx jest --testPathPatterns="f0-8j|f12d|f13ms|f14a|invoice-number|autoclose" --ci --runInBand 2>&1 | tee /tmp/unit.log || echo "UNIT_HAD_FAILURES"
+      - echo "=== Postgres jetable (IP conteneur bridge) ==="
+      - docker run -d --name pg -p 5432:5432 -e POSTGRES_USER=mz -e POSTGRES_PASSWORD=mzpass -e POSTGRES_DB=mzdb postgres:15 >/dev/null
+      - for i in $(seq 1 30); do docker exec pg pg_isready -U mz >/dev/null 2>&1 && break; sleep 2; done
+      - docker exec pg psql -U mz -d mzdb -c "CREATE SCHEMA IF NOT EXISTS mazadtn; CREATE EXTENSION IF NOT EXISTS pgcrypto;"
+      - export PGHOST="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' pg)"
+      - echo "Postgres container IP = $PGHOST"
+      - echo "=== cles Ed25519 de test ==="
+      - openssl genpkey -algorithm ed25519 -out /tmp/priv.pem
+      - openssl pkey -in /tmp/priv.pem -pubout -out /tmp/pub.pem
+      - export LEGAL_SIGNING_PRIVATE_KEY_PEM="$(cat /tmp/priv.pem)"
+      - export LEGAL_SIGNING_PUBLIC_KEY_PEM="$(cat /tmp/pub.pem)"
+      - export NODE_ENV=production DB_HOST="${PGHOST:-127.0.0.1}" DB_PORT=5432 DB_NAME=mzdb DB_USER=mz DB_PASSWORD=mzpass
+      - echo "DB_HOST utilise = $DB_HOST"
+      - export JWT_SECRET="golive-test-jwt-secret-0123456789-abcdefghij"
+      - export ALLOWED_ORIGINS="http://localhost" MFA_BYPASS_DEMO_ACCOUNTS="true" MFA_DEMO_BYPASS_EMAILS="admin@test.com,bailiff@test.com,supervisor@test.com"
+      - export S3_UPLOADS_BUCKET="dummy" S3_ASSETS_BUCKET="dummy" LEGAL_DOCUMENTS_S3_BUCKET="dummy"
+      - echo "=== PHASE 3-4 E2E reels buyer-process + auth-rbac contre Postgres jetable ==="
+      - npx jest --config ./test/jest-e2e.json --runInBand --forceExit buyer-process auth-rbac 2>&1 | tee /tmp/e2e.log || echo "E2E_HAD_FAILURES"
+  post_build:
+    commands:
+      - echo "=== RESUME UNIT ==="
+      - grep -E "Tests:|Test Suites:" /tmp/unit.log | tail -4 || true
+      - echo "=== RESUME E2E ==="
+      - grep -E "Tests:|Test Suites:|PASS|FAIL" /tmp/e2e.log | tail -30 || true
+      - echo "=== DONE ==="

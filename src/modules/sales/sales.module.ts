@@ -1,11 +1,26 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { JwtModule } from '@nestjs/jwt';
+import { getJwtSecret } from '../../config/security.config';
 import { Sale } from './entities/sale.entity';
 import { SalesController } from './sales.controller';
 import { SalesService } from './sales.service';
+import { VersioningModule } from '../versioning/versioning.module';
+import { PricingModule } from '../pricing/pricing.module';
+import { FinancialSettlementModule } from '../financial-settlement/financial-settlement.module';
+import { LegalDocumentsModule } from '../legal-documents/legal-documents.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Sale])],
+  imports: [
+    TypeOrmModule.forFeature([Sale]),
+    // Détail de vente @Public : décodage best-effort du JWT porteur pour le
+    // scoping superviseur (même secret que l'auth).
+    JwtModule.register({ secret: getJwtSecret() }),
+    VersioningModule, // PHASE 3D : snapshots à create + supervisorPublish
+    PricingModule, // Sprint A : CommissionEngineService (snapshot publication)
+    FinancialSettlementModule, // F0.1 : capture/verrou des termes financiers (gaté OFF)
+    LegalDocumentsModule, // FLOW_B : PV automatique à la soumission huissier (fire-and-forget)
+  ],
   controllers: [SalesController],
   providers: [SalesService],
   exports: [SalesService],

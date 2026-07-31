@@ -1,0 +1,34 @@
+version: 0.2
+
+# Import de leads (Facebook) → compte provisionné + CRM. 100% additif, gaté LEAD_IMPORT_ENABLED (défaut OFF).
+# Build image backend (compile complète). AUCUN déploiement ECS ici.
+# Validation : module leads + endpoint + email d'activation + migration acquisition_source compilés.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== leads build pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="leads-import-20260724-$(date +%H%M%S)"
+      - echo "Image cible = $ECR:$TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== docker build (compile complète) ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo main=$(test -f dist/main.js && echo OK || echo NO); echo leadsvc=$(find dist/modules/leads -name lead-import.service.js|wc -l); echo leadctrl=$(find dist/modules/leads -name lead-import.controller.js|wc -l); echo flag=$(grep -o "LEAD_IMPORT_ENABLED" dist/modules/leads/lead-import.service.js|head -1); echo activationEmail=$(grep -o "sendLeadActivationEmail" dist/modules/email/email.service.js|head -1); echo migration=$(grep -o "acquisition_source" dist/database/migrations.service.js|head -1); echo cron_tz=$(grep -o "Africa/Tunis" dist/modules/cron/sales.cron.js|wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/leads-tag.txt
+      - aws s3 cp /tmp/leads-tag.txt "s3://$BUILD_BUCKET/leads-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

@@ -1,0 +1,34 @@
+version: 0.2
+
+# Délai de paiement = 3 jours OUVRABLES après clôture (au lieu de 15 j calendaires).
+# addBusinessDays + PAYMENT_DEADLINE_BUSINESS_DAYS wired dans payments.service + sales.cron.
+# 100% additif. AUCUN déploiement ECS ici.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== deadline build pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="deadline-3bd-20260724-$(date +%H%M%S)"
+      - echo "Image cible = $ECR:$TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== docker build (compile complete) ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'set -e; echo main=$(test -f dist/main.js && echo OK || echo NO); echo util=$(test -f dist/common/business-days.util.js && echo OK || echo NO); echo bd3=$(grep -o "PAYMENT_DEADLINE_BUSINESS_DAYS = 3" dist/common/business-days.util.js | head -1); echo svcWire=$(grep -o "addBusinessDays" dist/modules/payments/payments.service.js | head -1); echo cronWire=$(grep -o "addBusinessDays" dist/modules/cron/sales.cron.js | head -1); echo no15=$(grep -c "15 \* 24 \* 3600 \* 1000" dist/modules/payments/payments.service.js dist/modules/cron/sales.cron.js | paste -sd, -)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/deadline-tag.txt
+      - aws s3 cp /tmp/deadline-tag.txt "s3://$BUILD_BUCKET/deadline-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

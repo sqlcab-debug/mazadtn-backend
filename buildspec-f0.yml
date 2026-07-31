@@ -1,0 +1,34 @@
+version: 0.2
+
+# F0.8E — Build image backend F0 sur CodeBuild (Linux stable, Docker privileged).
+# Le Dockerfile standard fait la compile COMPLÈTE (image fraîche, pas de tsbuildinfo périmé)
+# → dist complet par construction. Pas de déploiement ECS, pas d'activation.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== F0 build pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="f0-release-$(date +%Y%m%d-%H%M)"
+      - echo "Image cible = $ECR:$TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== docker build (Dockerfile standard) ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image (modules F0) ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo main=$(test -f dist/main.js && echo OK || echo NO); echo fin=$(find dist -name financial-settlement.module.js|wc -l); echo seller=$(find dist -name seller-settlement.module.js|wc -l); echo pvsvc=$(find dist -name settlement-pv.service.js|wc -l); echo sellersvc=$(find dist -name seller-settlement.service.js|wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/f0-built-tag.txt
+      - aws s3 cp /tmp/f0-built-tag.txt "s3://$BUILD_BUCKET/f0-built-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

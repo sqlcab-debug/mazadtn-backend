@@ -132,14 +132,51 @@ export class LegalEvidenceService {
         [saleId],
       )
       .catch(() => []);
+    // FIX 2026-05-24 : la colonne réelle est entity_id (snake_case via
+    // @Column name sur l'entité). L'ancienne clause OR sale_id était double-
+    // ment cassée (colonne inexistante + quoted camelCase) et masquée par
+    // .catch → audit logs absents des Legal Evidence Packages exportés.
     const activityLogs = await this.dataSource
       .query(
         `SELECT * FROM mazadtn.activity_logs
-         WHERE ("entityId" = $1 OR sale_id = $1::text)
+         WHERE entity_id = $1
          ORDER BY created_at ASC LIMIT 5000`,
         [saleId],
       )
       .catch(() => []); // table peut avoir un schéma différent — best-effort
+
+    /**
+     * P17-FIX (2026-05-25) : traçabilité des accès aux données sensibles (ISO 27001 A.12.4).
+     * L'export d'un package d'évidence est un accès haut-sensibilité → trace obligatoire.
+     * Fire-and-forget : ne bloque pas la réponse, n'interrompt pas si la table n'est pas
+     * accessible (migration progressive).
+     */
+    this.dataSource
+      .query(
+        `INSERT INTO mazadtn.activity_logs
+           (id, action, entity, entity_id, user_email, user_name, details, metadata, created_at)
+         VALUES
+           (gen_random_uuid(), $1, 'sale', $2, NULL, $3, $4, $5, NOW())`,
+        [
+          'legal_evidence_package_access',
+          saleId,
+          exporterId ? `[${exporterRole}] ${exporterId}` : null,
+          `Export evidence package sale=${saleId} — ${signatures.length} signatures, chainValid=${chainCheck.valid}`,
+          JSON.stringify({
+            exporterId,
+            exporterRole,
+            exportedAt,
+            signaturesCount: signatures.length,
+            versionsCount: saleVersions.length,
+            chainValid: chainCheck.valid,
+            activityLogsCount: activityLogs.length,
+            legalHistoryCount: legalHistory.length,
+          }),
+        ],
+      )
+      .catch((err: any) =>
+        this.logger.warn(`[P17] evidence_access log failed: ${err?.message}`),
+      );
 
     // 8. Manifest global
     const publicKeyPem = this.cryptoService.getPublicKeyPem();

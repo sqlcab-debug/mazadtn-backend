@@ -1,0 +1,342 @@
+/**
+ * SaleRegistrationsService
+ *
+ * Gère les inscriptions des acheteurs aux ventes.
+ *
+ * Règles métier :
+ *  - Tout acheteur doit s'inscrire à une vente avant de pouvoir enchérir sur un lot.
+ *  - Si la vente a caution_enabled=true, l'inscription passe par « pending_payment »
+ *    jusqu'au paiement de la caution, puis bascule en « approved ».
+ *  - Si la vente a caution_enabled=false, l'inscription est immédiatement « approved ».
+ *  - L'inscription est idempotente : appeler register() plusieurs fois retourne
+ *    simplement l'inscription existante.
+ */
+import {
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import { InjectDataSource } from '@nestjs/typeorm';
+import { DataSource } from 'typeorm';
+import type { RegisterForSaleDto } from './dto/register-for-sale.dto';
+import type { PayCautionDto } from './dto/pay-caution.dto';
+
+@Injectable()
+export class SaleRegistrationsService {
+  constructor(
+    @InjectDataSource()
+    private readonly dataSource: DataSource,
+  ) {}
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Inscription acheteur
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Inscrit un acheteur à une vente.
+   * - Si déjà inscrit → retourne l'inscription existante (idempotent).
+   * - Si caution_enabled → status='pending_payment'
+   * - Sinon → status='approved'
+   */
+  async register(
+    saleId: string,
+    buyerUserId: string,
+    buyerEmail: string,
+    dto?: RegisterForSaleDto,
+  ) {
+    // 1. Vérifier que la vente existe et est accessible
+    const saleRows = await this.dataSource.query(
+      `SELECT id, title, status, caution_enabled, deposit_amount, ends_at
+       FROM mazadtn.sales
+       WHERE id = $1 LIMIT 1`,
+      [saleId],
+    );
+
+    if (!saleRows?.length) {
+      throw new NotFoundException('Vente introuvable');
+    }
+
+    const sale = saleRows[0];
+
+    // ── Critères VENTE (RG inscription vente) ──
+    // V1 : vente non annulée. On accepte l'inscription dès la phase "preparation"
+    // (pré-inscriptions), mais pas si la vente est annulée.
+    if (sale.status === 'cancelled') {
+      throw new BadRequestException('Cette vente est annulée, les inscriptions ne sont pas possibles.');
+    }
+    // V2 : vente non terminée — fenêtre d'inscription ouverte jusqu'à la FIN de la
+    // vente. Fermée si statut terminal ou si ends_at est dépassé.
+    const CLOSED_STATUSES = ['closed', 'finished', 'ended', 'sold', 'unsold'];
+    const endsAt = sale.ends_at ? new Date(sale.ends_at) : null;
+    if (CLOSED_STATUSES.includes(sale.status) || (endsAt && endsAt.getTime() < Date.now())) {
+      throw new BadRequestException('Cette vente est terminée, les inscriptions sont closes.');
+    }
+
+    // 2. Idempotence — si déjà inscrit, retourner l'inscription existante.
+    // Les critères sont évalués à la PREMIÈRE création uniquement.
+    const existing = await this.dataSource.query(
+      `SELECT * FROM mazadtn.sale_registrations
+       WHERE sale_id = $1 AND buyer_user_id = $2 LIMIT 1`,
+      [saleId, buyerUserId],
+    );
+
+    if (existing?.length) {
+      return this.normalize(existing[0]);
+    }
+
+    // ── Critères ACHETEUR (RG inscription vente) ──
+    const buyerRows = await this.dataSource.query(
+      `SELECT status, is_email_verified FROM mazadtn.users WHERE id = $1 LIMIT 1`,
+      [buyerUserId],
+    );
+    if (!buyerRows?.length) {
+      throw new NotFoundException('Compte acheteur introuvable.');
+    }
+    const buyer = buyerRows[0];
+    // A2 : compte actif (non suspendu/archivé/désactivé/en attente).
+    if (String(buyer.status ?? '').toLowerCase() !== 'active') {
+      throw new ForbiddenException(
+        "Votre compte n'est pas actif. Contactez le support pour vous inscrire à une vente.",
+      );
+    }
+    // A3 : email vérifié.
+    const emailVerified = buyer.is_email_verified === true || buyer.is_email_verified === 't';
+    if (!emailVerified) {
+      throw new ForbiddenException(
+        'Vous devez confirmer votre adresse e-mail avant de vous inscrire à une vente.',
+      );
+    }
+    // A4 : acceptation « CGV + conditions de la vente » (case unique).
+    if (dto?.accept_terms !== true) {
+      throw new BadRequestException(
+        'Vous devez accepter les CGV et les conditions de la vente pour vous inscrire.',
+      );
+    }
+
+    // 3. Déterminer le statut initial et le montant de caution
+    const cautionEnabled = sale.caution_enabled === true || sale.caution_enabled === 't';
+    const cautionAmount = cautionEnabled
+      ? Number(sale.deposit_amount ?? 0)
+      : 0;
+    const initialStatus = cautionEnabled ? 'pending_payment' : 'approved';
+
+    const buyerName = String(dto?.buyer_name || '').trim();
+
+    // 4. Créer l'inscription
+    const rows = await this.dataSource.query(
+      `INSERT INTO mazadtn.sale_registrations (
+         id, sale_id, buyer_user_id, buyer_email, buyer_name,
+         status, caution_amount, caution_paid,
+         terms_accepted_at, registered_at, updated_at
+       )
+       VALUES (
+         gen_random_uuid(), $1, $2, $3, $4,
+         $5, $6, $7,
+         NOW(), NOW(), NOW()
+       )
+       ON CONFLICT (sale_id, buyer_user_id) DO UPDATE
+         SET updated_at = NOW()
+       RETURNING *`,
+      [
+        saleId,
+        buyerUserId,
+        buyerEmail,
+        buyerName,
+        initialStatus,
+        cautionAmount,
+        !cautionEnabled, // caution_paid=true si pas de caution requise
+      ],
+    );
+
+    return this.normalize(rows[0]);
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Paiement de la caution
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /**
+   * Enregistre le paiement de la caution.
+   * Passe le statut de 'pending_payment' → 'approved'.
+   */
+  async payCaution(
+    saleId: string,
+    buyerUserId: string,
+    dto: PayCautionDto,
+  ) {
+    const rows = await this.dataSource.query(
+      `SELECT * FROM mazadtn.sale_registrations
+       WHERE sale_id = $1 AND buyer_user_id = $2 LIMIT 1`,
+      [saleId, buyerUserId],
+    );
+
+    if (!rows?.length) {
+      throw new NotFoundException(
+        "Vous n'êtes pas inscrit à cette vente. Inscrivez-vous d'abord.",
+      );
+    }
+
+    const reg = rows[0];
+
+    if (reg.status === 'approved') {
+      return this.normalize(reg); // Déjà approuvé — idempotent
+    }
+
+    if (reg.status === 'rejected') {
+      throw new ForbiddenException(
+        'Votre inscription a été rejetée. Contactez le vendeur.',
+      );
+    }
+
+    if (reg.status !== 'pending_payment') {
+      throw new BadRequestException(
+        `Impossible de payer la caution : statut actuel = ${reg.status}`,
+      );
+    }
+
+    const updated = await this.dataSource.query(
+      `UPDATE mazadtn.sale_registrations
+       SET
+         status = 'approved',
+         caution_paid = true,
+         caution_paid_at = NOW(),
+         caution_payment_method = $3,
+         caution_transaction_ref = $4,
+         notes = COALESCE(NULLIF($5, ''), notes),
+         updated_at = NOW()
+       WHERE sale_id = $1 AND buyer_user_id = $2
+       RETURNING *`,
+      [
+        saleId,
+        buyerUserId,
+        dto.payment_method,
+        dto.transaction_ref ?? null,
+        dto.notes ?? '',
+      ],
+    );
+
+    return this.normalize(updated[0]);
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Lecture
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /** Récupère l'inscription d'un acheteur pour une vente donnée. */
+  async getMyRegistration(saleId: string, buyerUserId: string) {
+    const rows = await this.dataSource.query(
+      `SELECT * FROM mazadtn.sale_registrations
+       WHERE sale_id = $1 AND buyer_user_id = $2 LIMIT 1`,
+      [saleId, buyerUserId],
+    );
+
+    if (!rows?.length) return null;
+    return this.normalize(rows[0]);
+  }
+
+  /** Vérifie si un acheteur est approuvé pour une vente (utilisé par BidsService). */
+  async isApprovedForSale(saleId: string, buyerUserId: string): Promise<boolean> {
+    const rows = await this.dataSource.query(
+      `SELECT status FROM mazadtn.sale_registrations
+       WHERE sale_id = $1 AND buyer_user_id = $2 LIMIT 1`,
+      [saleId, buyerUserId],
+    );
+    return rows?.length > 0 && rows[0].status === 'approved';
+  }
+
+  /**
+   * Retourne le motif de blocage d'un acheteur pour une enchère.
+   * null = peut enchérir.
+   */
+  async getBidBlockReason(
+    saleId: string,
+    buyerUserId: string,
+  ): Promise<string | null> {
+    const rows = await this.dataSource.query(
+      `SELECT status FROM mazadtn.sale_registrations
+       WHERE sale_id = $1 AND buyer_user_id = $2 LIMIT 1`,
+      [saleId, buyerUserId],
+    );
+
+    if (!rows?.length) {
+      return "Vous n'êtes pas inscrit à cette vente. Inscrivez-vous d'abord pour pouvoir enchérir.";
+    }
+
+    const { status } = rows[0];
+    if (status === 'approved') return null;
+    if (status === 'pending_payment') {
+      return 'Votre inscription est en attente de paiement de la caution. Réglez la caution pour accéder aux enchères.';
+    }
+    if (status === 'rejected') {
+      return 'Votre inscription à cette vente a été rejetée. Contactez le vendeur.';
+    }
+    return `Votre inscription n'est pas encore validée (statut : ${status}).`;
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Admin
+  // ─────────────────────────────────────────────────────────────────────────
+
+  /** Liste toutes les inscriptions pour une vente (admin/vendeur). */
+  async getRegistrationsForSale(saleId: string) {
+    const rows = await this.dataSource.query(
+      `SELECT * FROM mazadtn.sale_registrations
+       WHERE sale_id = $1
+       ORDER BY registered_at DESC`,
+      [saleId],
+    );
+    return rows.map((r: any) => this.normalize(r));
+  }
+
+  /** Admin approuve manuellement une inscription (ex : après vérification cheque). */
+  async approveRegistration(registrationId: string) {
+    const rows = await this.dataSource.query(
+      `UPDATE mazadtn.sale_registrations
+       SET status = 'approved', updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [registrationId],
+    );
+    if (!rows?.length) throw new NotFoundException('Inscription introuvable');
+    return this.normalize(rows[0]);
+  }
+
+  /** Admin rejette une inscription. */
+  async rejectRegistration(registrationId: string, reason?: string) {
+    const rows = await this.dataSource.query(
+      `UPDATE mazadtn.sale_registrations
+       SET status = 'rejected',
+           notes = COALESCE(NULLIF($2, ''), notes),
+           updated_at = NOW()
+       WHERE id = $1 RETURNING *`,
+      [registrationId, reason ?? ''],
+    );
+    if (!rows?.length) throw new NotFoundException('Inscription introuvable');
+    return this.normalize(rows[0]);
+  }
+
+  // ─────────────────────────────────────────────────────────────────────────
+  // Helpers
+  // ─────────────────────────────────────────────────────────────────────────
+
+  private normalize(row: any) {
+    return {
+      id: row.id,
+      sale_id: row.sale_id,
+      buyer_user_id: row.buyer_user_id,
+      buyer_email: row.buyer_email ?? '',
+      buyer_name: row.buyer_name ?? '',
+      status: row.status,
+      caution_amount: Number(row.caution_amount ?? 0),
+      caution_paid: row.caution_paid === true || row.caution_paid === 't',
+      caution_paid_at: row.caution_paid_at ?? null,
+      caution_payment_method: row.caution_payment_method ?? null,
+      caution_transaction_ref: row.caution_transaction_ref ?? null,
+      terms_accepted_at: row.terms_accepted_at ?? null,
+      registered_at: row.registered_at,
+      updated_at: row.updated_at,
+      notes: row.notes ?? null,
+    };
+  }
+}

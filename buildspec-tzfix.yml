@@ -1,0 +1,34 @@
+version: 0.2
+
+# FIX FUSEAU cron (activation/clôture des ventes en heure locale Africa/Tunis).
+# Build image backend (compile COMPLÈTE via Dockerfile → dist frais). AUCUN déploiement ECS ici.
+# Validation : sales.cron.js + legal.service.js contiennent bien 'Africa/Tunis' (fix compilé).
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== tzfix build pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="tzfix-cron-20260722-$(date +%H%M%S)"
+      - echo "Image cible = $ECR:$TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== docker build (Dockerfile standard, compile complète) ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image (fix fuseau compilé) ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo main=$(test -f dist/main.js && echo OK || echo NO); echo cron_tz=$(grep -l "Africa/Tunis" dist/modules/cron/sales.cron.js | wc -l); echo cron_tz_count=$(grep -o "Africa/Tunis" dist/modules/cron/sales.cron.js | wc -l); echo legal_tz=$(grep -o "Africa/Tunis" dist/modules/legal/legal.service.js | wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/tzfix-built-tag.txt
+      - aws s3 cp /tmp/tzfix-built-tag.txt "s3://$BUILD_BUCKET/tzfix-built-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

@@ -1,0 +1,30 @@
+version: 0.2
+
+# Phase 1 — Traitement du non-paiement : cron overdue + relances auto (flags OFF).
+# 100% additif. Valide les artefacts dunning dans l'image avant push. AUCUN déploiement ici.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== dunning build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="dunning-20260727-$(date +%H%M%S)"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation artefacts dunning ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'set -e; echo main=$(test -f dist/main.js && echo OK || echo NO); echo util=$(test -f dist/common/dunning.util.js && echo OK || echo NO); echo isRelanceDue=$(grep -o "isRelanceDue" dist/common/dunning.util.js | head -1); echo isDefaulted=$(grep -o "isPaymentDefaulted" dist/common/dunning.util.js | head -1); echo svcRelance=$(grep -o "autoSendDunningRelances" dist/modules/payments/payments.service.js | head -1); echo svcDefault=$(grep -o "processDefaultedPayments" dist/modules/payments/payments.service.js | head -1); echo cron=$(grep -o "processOverduePayments" dist/modules/cron/sales.cron.js | head -1); echo flag1=$(grep -o "PAYMENT_OVERDUE_CRON_ENABLED" dist/modules/cron/sales.cron.js | head -1); echo flag2=$(grep -o "PAYMENT_AUTO_RELANCE_ENABLED" dist/modules/cron/sales.cron.js | head -1); echo flag3=$(grep -o "PAYMENT_DEFAULT_ENABLED" dist/modules/cron/sales.cron.js | head -1)'
+  post_build:
+    commands:
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/dunning-tag.txt
+      - aws s3 cp /tmp/dunning-tag.txt "s3://$BUILD_BUCKET/dunning-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

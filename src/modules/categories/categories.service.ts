@@ -35,6 +35,8 @@ export class CategoriesService {
     nameFr: string;
     nameAr?: string;
     nameEn?: string;
+    code?: string;
+    parentId?: string | null;
     sortOrder?: number;
     isActive?: boolean;
   }): Promise<Category> {
@@ -42,6 +44,8 @@ export class CategoriesService {
     category.nameFr = String(data.nameFr || '').trim();
     category.nameAr = data.nameAr ? String(data.nameAr).trim() : undefined;
     category.nameEn = data.nameEn ? String(data.nameEn).trim() : undefined;
+    if (data.code) category.code = String(data.code).trim();
+    category.parentId = data.parentId || null;
     category.sortOrder = data.sortOrder ?? 0;
     category.isActive = data.isActive ?? true;
 
@@ -54,6 +58,8 @@ export class CategoriesService {
       nameFr: string;
       nameAr: string;
       nameEn: string;
+      code: string;
+      parentId: string | null;
       sortOrder: number;
       isActive: boolean;
     }>,
@@ -71,6 +77,8 @@ export class CategoriesService {
       category.nameAr = data.nameAr ? String(data.nameAr).trim() : undefined;
     if (data.nameEn !== undefined)
       category.nameEn = data.nameEn ? String(data.nameEn).trim() : undefined;
+    if (data.code !== undefined) category.code = data.code ? String(data.code).trim() : undefined;
+    if (data.parentId !== undefined) category.parentId = data.parentId || null;
     if (data.sortOrder !== undefined) category.sortOrder = data.sortOrder;
     if (data.isActive !== undefined) category.isActive = data.isActive;
 

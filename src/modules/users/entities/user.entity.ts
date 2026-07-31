@@ -30,9 +30,53 @@ export class User extends AppBaseEntity {
   @Column({ type: 'timestamp without time zone', name: 'last_login_at', nullable: true })
   lastLoginAt?: Date | null;
 
-  @Column({ type: 'enum', enumName: 'role' as any, enum: [] as any })
+  @Column({ type: 'varchar', default: 'buyer' })
   role: string;
 
-  @Column({ type: 'enum', enumName: 'status' as any, enum: [] as any })
+  @Column({ type: 'varchar', default: 'active' })
   status: string;
+
+  // Provenance du compte (ex. 'facebook_lead' pour un lead importé). NULL = inscription classique.
+  @Column({ type: 'varchar', length: 40, name: 'acquisition_source', nullable: true })
+  acquisitionSource?: string | null;
+
+  // Extended profile fields
+  @Column({ type: 'varchar', length: 20, nullable: true })
+  civility?: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'phone_mobile', nullable: true })
+  phoneMobile?: string | null;
+
+  @Column({ type: 'varchar', length: 30, name: 'phone_landline', nullable: true })
+  phoneLandline?: string | null;
+
+  @Column({ type: 'text', name: 'postal_address', nullable: true })
+  postalAddress?: string | null;
+
+  @Column({ type: 'varchar', length: 20, name: 'postal_code', nullable: true })
+  postalCode?: string | null;
+
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  city?: string | null;
+
+  @Column({ type: 'varchar', length: 120, nullable: true })
+  country?: string | null;
+
+  @Column({ type: 'varchar', length: 255, name: 'email_verification_token', nullable: true })
+  emailVerificationToken?: string | null;
+
+  @Column({ type: 'timestamp without time zone', name: 'email_verification_expires', nullable: true })
+  emailVerificationExpires?: Date | null;
+
+  @Column({ type: 'varchar', length: 255, name: 'password_reset_token', nullable: true })
+  passwordResetToken?: string | null;
+
+  @Column({ type: 'timestamp without time zone', name: 'password_reset_expires', nullable: true })
+  passwordResetExpires?: Date | null;
+
+  @Column({ type: 'varchar', length: 10, name: 'phone_verification_code', nullable: true })
+  phoneVerificationCode?: string | null;
+
+  @Column({ type: 'timestamp without time zone', name: 'phone_verification_expires', nullable: true })
+  phoneVerificationExpires?: Date | null;
 }

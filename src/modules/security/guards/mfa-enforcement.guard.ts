@@ -10,6 +10,7 @@
  *           pour que le frontend redirige vers la page d'enrollment.
  *
  * Bypass : SUPER_ADMIN avec env MFA_BYPASS_SUPER_ADMIN=true (cas test/recovery).
+ *          Comptes démo avec env MFA_BYPASS_DEMO_ACCOUNTS=true + email contenant "demo".
  *
  * Roles concernés : bailiff / huissier / auctioneer / admin / super_admin.
  * Les buyers / sellers / supervisors ne sont PAS concernés (MFA optionnelle).
@@ -23,11 +24,17 @@ import {
   Logger,
 } from '@nestjs/common';
 import { MfaService } from '../services/mfa.service';
+import {
+  evaluateMfaBypass,
+  isMfaDemoBypassEnabled,
+  isMfaSuperAdminBypassEnabled,
+  isProduction,
+} from '../../../config/security.config';
+import { BAILIFF_ROLE_ALIASES } from '../../../common/auth/role-aliases';
 
-const ROLES_REQUIRING_MFA = new Set([
-  'bailiff',
-  'huissier',
-  'auctioneer',
+const ROLES_REQUIRING_MFA = new Set<string>([
+  // P0-16 : alias huissier centralisés (bailiff/huissier/auctioneer)
+  ...BAILIFF_ROLE_ALIASES,
   'admin',
   'super_admin',
   'superadmin',
@@ -51,15 +58,28 @@ export class MfaEnforcementGuard implements CanActivate {
     const role = String(user.role || '').toLowerCase();
     if (!ROLES_REQUIRING_MFA.has(role)) return true;
 
-    // Bypass super_admin pour cas test/recovery (env-gated)
-    if (
-      process.env.MFA_BYPASS_SUPER_ADMIN === 'true' &&
-      (role === 'super_admin' || role === 'superadmin')
-    ) {
-      this.logger.warn(
-        `MFA bypass activé pour super_admin ${user.sub || user.id} — vérifiez MFA_BYPASS_SUPER_ADMIN en prod !`,
-      );
-      return true;
+    // P0-4 — Centralized MFA-bypass policy.
+    // In production, a bypass is honored ONLY for an email present in the
+    // explicit MFA_DEMO_BYPASS_EMAILS allowlist; a bare MFA_BYPASS_* flag with
+    // an empty allowlist no longer disables MFA for everyone. Every honored
+    // bypass — and every denied attempt despite an active flag — is logged
+    // CRITICAL for the security audit.
+    if (isMfaDemoBypassEnabled() || isMfaSuperAdminBypassEnabled()) {
+      const decision = evaluateMfaBypass(role, user.email);
+      const who = `user=${user.sub || user.id} role=${role} email=${user.email || 'N/A'}`;
+      if (decision.bypass) {
+        this.logger.error(
+          `[MFA][P0-4][CRITICAL] Bypass HONORED (${decision.reason}) for ${who}`,
+        );
+        return true;
+      }
+      if (isProduction()) {
+        // Flag active but this account is not allow-listed → bypass refused,
+        // fall through to standard MFA enforcement.
+        this.logger.error(
+          `[MFA][P0-4][CRITICAL] Bypass REFUSED in production (${decision.reason}) for ${who} — enforcing MFA`,
+        );
+      }
     }
 
     const userId = user.sub || user.id;

@@ -1,0 +1,34 @@
+version: 0.2
+
+# Relance de paiement : référence COURTE (8-hex) + nom banque/RIB depuis le Centre
+# de configuration bancaire. + Webhook Facebook Lead Ads Phase 2 (DORMANT, gaté
+# FB_LEADGEN_WEBHOOK_ENABLED défaut OFF). 100% additif. AUCUN déploiement ECS ici.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== payment-reminder build pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="pay-reminder-20260724-$(date +%H%M%S)"
+      - echo "Image cible = $ECR:$TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== docker build (compile complete) ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'set -e; echo main=$(test -f dist/main.js && echo OK || echo NO); echo invShort=$(grep -o "slice(0, 8)" dist/modules/payments/payments.service.js | head -1); echo relanceBank=$(grep -o "resolveActiveOrNull" dist/modules/payments/payments.service.js | head -1); echo emailRib=$(grep -o "Centre de configuration bancaire" dist/modules/email/email.service.js | head -1); echo fbsvc=$(find dist/modules/leads -name facebook-lead.service.js | wc -l); echo fbctrl=$(find dist/modules/leads -name facebook-webhook.controller.js | wc -l); echo rawBody=$(grep -o "rawBody" dist/main.js | head -1); echo fbFlag=$(grep -o "FB_LEADGEN_WEBHOOK_ENABLED" dist/modules/leads/facebook-lead.service.js | head -1)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/pay-reminder-tag.txt
+      - aws s3 cp /tmp/pay-reminder-tag.txt "s3://$BUILD_BUCKET/pay-reminder-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

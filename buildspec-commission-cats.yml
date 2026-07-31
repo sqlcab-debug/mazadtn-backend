@@ -1,0 +1,35 @@
+version: 0.2
+
+# Vue admin « Catégories » : endpoint LECTURE SEULE /pricing/admin/categories-resolution
+# (taux effectif par catégorie via le résolveur du moteur) + mapping additif de
+# pricing_rules.category_uuid dans l'entity. AUCUNE modification de taux.
+# Validation : l'endpoint et la méthode sont bien compilés dans dist.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== commission-cats build pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="commission-cats-20260722-$(date +%H%M%S)"
+      - echo "Image cible = $ECR:$TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== docker build (compile complète) ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo main=$(test -f dist/main.js && echo OK || echo NO); echo endpoint=$(grep -o "categories-resolution" dist/modules/pricing/pricing.controller.js | wc -l); echo method=$(grep -o "getCategoriesResolution" dist/modules/pricing/pricing-diagnostics.service.js | wc -l); echo cat_uuid_entity=$(grep -o "category_uuid" dist/modules/pricing/entities/pricing-rule.entity.js | wc -l); echo cron_tz_still=$(grep -o "Africa/Tunis" dist/modules/cron/sales.cron.js | wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/commission-cats-tag.txt
+      - aws s3 cp /tmp/commission-cats-tag.txt "s3://$BUILD_BUCKET/commission-cats-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

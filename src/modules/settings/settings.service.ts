@@ -34,4 +34,8 @@ export class SettingsService {
     return this.repo.save(setting);
   }
 
+  async setMany(entries: { key: string; value: string }[]): Promise<void> {
+    await Promise.all(entries.map(({ key, value }) => this.set(key, value)));
+  }
+
 }

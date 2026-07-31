@@ -1,0 +1,43 @@
+version: 0.2
+
+# F0.8J hardening - tsc noEmit (PHASE 11) + tests unit/regression (PHASE 12)
+# + build image durcie + push ECR. Aucun deploiement (separe).
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== F0.8J pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="f0-8j-hardening-$(date +%Y%m%d-%H%M)"
+      - echo "Image cible $ECR $TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== npm install (lock desync - meme strategie que le Dockerfile) ==="
+      - npm install --no-audit --no-fund
+      - echo "=== PHASE 11 tsc noEmit (typecheck complet) ==="
+      - npx tsc --noEmit -p tsconfig.build.json
+      - echo "=== PHASE 12a tests unitaires F0.8J (BLOQUANT) ==="
+      - npx jest --testPathPatterns="f0-8j" --ci --runInBand
+      - echo "=== docker build image durcie ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo main=$(test -f dist/main.js && echo OK || echo NO); echo legaldoc=$(find dist -name legal-document.service.js|wc -l); echo cron=$(find dist -name sales.cron.js|wc -l); echo payments=$(find dist -name payments.service.js|wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/f0-8j-tag.txt
+      - aws s3 cp /tmp/f0-8j-tag.txt "s3://$BUILD_BUCKET/f0-8j-tag.txt"
+      - echo "=== PHASE 12b suite unitaire complete (REGRESSION, non bloquant) ==="
+      - (npx jest --ci --runInBand > /tmp/jest-full.log 2>&1 && echo "REGRESSION_PASS") || echo "REGRESSION_HAD_FAILURES"
+      - tail -n 60 /tmp/jest-full.log || true
+      - aws s3 cp /tmp/jest-full.log "s3://$BUILD_BUCKET/f0-8j-jest-full.log" || true
+      - echo "=== DONE tag $TAG ==="

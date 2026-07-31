@@ -1,0 +1,30 @@
+version: 0.2
+
+# Endpoint LECTURE SEULE GET /pricing/commission-rate/:categoryId (affichage du taux
+# dans le formulaire de lot). Additif, aucune écriture, gel commission respecté.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== commission-rate build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="commission-rate-20260724-$(date +%H%M%S)"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation image ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'set -e; echo main=$(test -f dist/main.js && echo OK || echo NO); echo endpoint=$(grep -o "commission-rate/:categoryId" dist/modules/pricing/pricing.controller.js | head -1); echo svc=$(grep -o "resolveCategoryRate" dist/modules/pricing/pricing-diagnostics.service.js | head -1); echo deadline=$(grep -o "PAYMENT_DEADLINE_BUSINESS_DAYS = 3" dist/common/business-days.util.js | head -1)'
+  post_build:
+    commands:
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/commission-rate-tag.txt
+      - aws s3 cp /tmp/commission-rate-tag.txt "s3://$BUILD_BUCKET/commission-rate-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

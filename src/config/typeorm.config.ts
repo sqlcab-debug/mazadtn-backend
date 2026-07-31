@@ -7,12 +7,15 @@ import { ActivityLog } from '../modules/activity-logs/entities/activity-log.enti
 import { Bid } from '../modules/bids/entities/bid.entity';
 import { Sale } from '../modules/sales/entities/sale.entity';
 
+// P0-6 — Hardcoded production credentials removed. In production the runtime
+// fail-fast lives in validateDatabaseConfig() (called from main.ts); these
+// dev-only defaults are non-sensitive (localhost / empty password).
 export const typeOrmConfig: TypeOrmModuleOptions = {
   type: 'postgres',
-  host: process.env.DB_HOST || '192.168.55.61',
+  host: process.env.DB_HOST || 'localhost',
   port: parseInt(process.env.DB_PORT || '5432', 10),
-  username: process.env.DB_USER || 'mazadtn_user',
-  password: process.env.DB_PASSWORD || '!!Mo97678514@@',
+  username: process.env.DB_USER || 'postgres',
+  password: process.env.DB_PASSWORD || '',
   database: process.env.DB_NAME || 'mazadtn',
   schema: process.env.DB_SCHEMA || 'mazadtn',
   entities: [Category, Lot, User, AppSetting, ActivityLog, Bid, Sale],

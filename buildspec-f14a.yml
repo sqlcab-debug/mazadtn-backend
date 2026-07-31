@@ -1,0 +1,38 @@
+version: 0.2
+
+# F1.4a Premium — tsc (BLOQUANT) + tests f14a + f13ms (BLOQUANT) + build image + push ECR.
+# 100 % additif (pièces jointes S3, SLA, réponse officielle huissier, contexte).
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== F1.4a pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="f14a-premium-$(date +%Y%m%d-%H%M)"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== npm install ==="
+      - npm install --no-audit --no-fund
+      - echo "=== typecheck (BLOQUANT) ==="
+      - npx tsc --noEmit -p tsconfig.build.json
+      - echo "=== tests F1.4a + non-régression F1.3ms (BLOQUANT) ==="
+      - npx jest --testPathPatterns="f14a|f13ms" --ci --runInBand
+      - echo "=== docker build ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== preuve de contenu ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo att=$(find dist -name support-attachments.service.js|wc -l); echo sla=$(find dist -name support-sla.service.js|wc -l); echo ctx=$(find dist -name support-context.service.js|wc -l); echo migration=$(grep -rl "f14a-premium" dist|wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/f14a-tag.txt
+      - aws s3 cp /tmp/f14a-tag.txt "s3://$BUILD_BUCKET/f14a-tag.txt"
+      - echo "=== DONE tag $TAG ==="

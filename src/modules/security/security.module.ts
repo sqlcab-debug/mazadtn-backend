@@ -13,7 +13,12 @@
  *
  * Exports all services and guards so other modules can inject them.
  */
-import { MiddlewareConsumer, Module, NestModule, RequestMethod } from '@nestjs/common';
+import {
+  MiddlewareConsumer,
+  Module,
+  NestModule,
+  RequestMethod,
+} from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -24,6 +29,7 @@ import { MfaSecret } from './entities/mfa-secret.entity';
 
 import { BruteForceService } from './services/brute-force.service';
 import { MfaService } from './services/mfa.service';
+import { AdminMfaEnrollmentService } from './services/admin-mfa-enrollment.service';
 import { TokenService } from './services/token.service';
 import { CryptoSignatureService } from './services/crypto-signature.service';
 import { SecurityAuditService } from './security-audit.service';
@@ -36,20 +42,24 @@ import { MfaEnforcementGuard } from './guards/mfa-enforcement.guard';
 import { SecurityMiddleware } from './middleware/security.middleware';
 import { SecurityController } from './security.controller';
 import { SecurityDbInitService } from './security-db-init.service';
+import { getJwtSecret } from '../../config/security.config';
+import { AntiCollusionModule } from '../security-engine/anti-collusion/anti-collusion.module'; // SPRINT 8
 
 @Module({
   imports: [
     // TypeORM entities managed by this module
     TypeOrmModule.forFeature([RefreshToken, BruteForce, MfaSecret]),
 
+    // SPRINT 8 — Anti-Collusion V1 (monitor only, gated)
+    AntiCollusionModule,
+
     // JwtModule configured from environment (same secret as AuthModule)
     JwtModule.registerAsync({
       imports: [ConfigModule],
       inject: [ConfigService],
-      useFactory: (config: ConfigService) => ({
-        secret:
-          config.get<string>('JWT_SECRET') ||
-          'mazadtn_local_secret_change_me',
+      useFactory: () => ({
+        // P0-3 — centralized secret resolution (fail-fast in prod)
+        secret: getJwtSecret(),
         signOptions: {
           expiresIn: '15m', // Access token is always 15 min
           algorithm: 'HS256',
@@ -67,6 +77,7 @@ import { SecurityDbInitService } from './security-db-init.service';
     // Services
     BruteForceService,
     MfaService,
+    AdminMfaEnrollmentService, // SPRINT 5-A : indicateurs MFA admin (monitor only)
     TokenService,
     SecurityAuditService,
     CryptoSignatureService, // PHASE 5B : signatures Ed25519

@@ -26,6 +26,7 @@
  */
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import * as crypto from 'crypto';
+import { isProduction } from '../../../config/security.config';
 
 export interface SignatureResult {
   /** Base64 de la signature Ed25519 (64 bytes → 88 char base64) */
@@ -103,20 +104,38 @@ export class CryptoSignatureService implements OnModuleInit {
         );
         return;
       } catch (err: any) {
+        // P0-10 : en production, une clé fournie mais invalide est FATALE
+        // (pas de repli éphémère → sinon signatures non reproductibles).
+        if (isProduction()) {
+          this.logger.error(
+            `[5B][P0-10][FATAL] Clé Ed25519 invalide en production : ${err.message}`,
+          );
+          throw new Error(`LEGAL_SIGNING_KEYS_INVALID: ${err.message}`);
+        }
         this.logger.error(
-          `[5B] Échec chargement clé env : ${err.message} — fallback éphémère`,
+          `[5B] Échec chargement clé env (dev) : ${err.message} — fallback éphémère`,
         );
       }
+    } else if (isProduction()) {
+      // P0-10 : clés absentes en production = FATAL. Refuser de démarrer plutôt
+      // que de signer avec une clé éphémère perdue au prochain redémarrage
+      // (signatures juridiques non vérifiables au tribunal).
+      this.logger.error(
+        '[5B][P0-10][FATAL] LEGAL_SIGNING_PRIVATE_KEY_PEM et LEGAL_SIGNING_PUBLIC_KEY_PEM sont REQUISES en production.',
+      );
+      throw new Error(
+        'LEGAL_SIGNING_KEYS_MISSING: refus de démarrer sans clés Ed25519 persistantes en production.',
+      );
     }
 
-    // Fallback dev : génère une keypair éphémère
+    // Dev uniquement (jamais atteint en production) : keypair éphémère.
     const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
     this.privateKey = privateKey;
     this.publicKey = publicKey;
     this.ephemeral = true;
     this.cachePublicKeyMaterial();
     this.logger.warn(
-      `[5B] ⚠ Keypair Ed25519 ÉPHÉMÈRE générée — set LEGAL_SIGNING_PRIVATE_KEY_PEM et LEGAL_SIGNING_PUBLIC_KEY_PEM en prod ! Fingerprint=${this.publicKeyFingerprintCache.slice(0, 16)}…`,
+      `[5B] ⚠ Keypair Ed25519 ÉPHÉMÈRE (dev) générée — set LEGAL_SIGNING_PRIVATE_KEY_PEM et LEGAL_SIGNING_PUBLIC_KEY_PEM en prod ! Fingerprint=${this.publicKeyFingerprintCache.slice(0, 16)}…`,
     );
   }
 

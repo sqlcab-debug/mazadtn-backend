@@ -54,3 +54,39 @@ pids
 
 # Diagnostic reports (https://nodejs.org/api/report.html)
 report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
+
+# ── Sprint 1.3 — curation baseline backend ──────────────────────────────
+# Secrets / env — garder uniquement le template .env.example
+.env.*
+!.env.example
+
+# Données / uploads utilisateurs (jamais versionner — PII/data)
+/uploads/
+seed_demo.sql
+add_sale_registrations.sql
+add_sale_type_column.sql
+create_payments_table.sql
+
+# Archives locales
+*.zip
+*.tar
+*.tar.gz
+
+# Artefacts de build incrémental
+*.tsbuildinfo
+
+# Fichiers de sauvegarde / correctifs locaux (cruft de dev)
+*.bak
+*.bak.*
+*.orig
+*.fix
+*.fix.*
+*.fix_*
+# Sauvegardes horodatees (ex: foo.ts.v10fix.20260401_181718)
+*[0-9][0-9][0-9][0-9][0-9][0-9]_[0-9][0-9][0-9][0-9][0-9][0-9]
+
+# Task defs candidates générées — contiennent l'environnement PROD (dont des secrets). NE JAMAIS COMMITTER.
+/docs/deployment/candidate/
+
+# Backups
+/backups/

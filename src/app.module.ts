@@ -1,6 +1,10 @@
-﻿import { Module } from '@nestjs/common';
+import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
+import { ScheduleModule } from '@nestjs/schedule';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { ThrottlerModule } from '@nestjs/throttler';
+import { ProxyThrottlerGuard } from './common/guards/proxy-throttler.guard';
 import { AppController } from './app.controller';
 
 import { SellersModule } from './modules/sellers/sellers.module';
@@ -14,8 +18,68 @@ import { UploadsModule } from './modules/uploads/uploads.module';
 import { BidsModule } from './modules/bids/bids.module';
 import { SalesModule } from './modules/sales/sales.module';
 
+import { LotPhotosModule } from './modules/lot-photos/lot-photos.module';
+
+import { SellerSpaceModule } from './modules/seller-space/seller-space.module';
+import { EmailModule } from './modules/email/email.module';
+import { ContactModule } from './modules/contact/contact.module';
+import { IntegrationsModule } from './modules/integrations/integrations.module';
+import { DocumentsModule } from './modules/documents/documents.module';
+import { PricingModule } from './modules/pricing/pricing.module';
+import { SecurityModule } from './modules/security/security.module';
+import { CgvModule } from './modules/cgv/cgv.module';
+import { AddressesModule } from './modules/addresses/addresses.module';
+import { PaymentsModule } from './modules/payments/payments.module';
+import { BankingConfigurationModule } from './modules/banking-configuration/banking-configuration.module';
+import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { SitemapModule } from './modules/sitemap/sitemap.module';
+import { PrerenderModule } from './modules/prerender/prerender.module';
+import { SmsModule } from './modules/sms/sms.module';
+import { SaleRegistrationsModule } from './modules/sale-registrations/sale-registrations.module';
+import { SellerReviewsModule } from './modules/seller-reviews/seller-reviews.module';
+import { CronModule } from './modules/cron/cron.module';
+import { UserAlertsModule } from './modules/user-alerts/user-alerts.module';
+import { SupervisorsModule } from './modules/supervisors/supervisors.module';
+import { CancellationsModule } from './modules/cancellations/cancellations.module';
+import { LegalModule } from './modules/legal/legal.module';
+import { VersioningModule } from './modules/versioning/versioning.module';
+import { WorkflowControlModule } from './modules/workflow-control/workflow-control.module';
+import { LegalDocumentsModule } from './modules/legal-documents/legal-documents.module'; // Phase PV 2026-05-26
+import { SellerSettlementModule } from './modules/seller-settlement/seller-settlement.module'; // F0.3 — État de règlement vendeur
+import { BailiffBillingModule } from './modules/bailiff-billing/bailiff-billing.module'; // Sprint Facturation Huissier 2026-06
+import { SupportModule } from './modules/support/support.module'; // F1.3 — Support Client (Incrément 1, additif)
+import { CrmModule } from './modules/crm/crm.module'; // CRM Admin MVP — gated CRM_ENABLED (additif, isolé)
+import { LeadsModule } from './modules/leads/leads.module'; // Import leads (FB) → compte + CRM, gated LEAD_IMPORT_ENABLED (additif)
+import { GrowthFoundationsModule } from './modules/growth-foundations/growth-foundations.module'; // G0.2 — fondations event-driven (gated OFF)
+import { GrowthEngineModule } from './modules/growth-engine/growth-engine.module'; // G0.3 — cœur Growth (consent/segmentation/campaigns/tracking/feed) gated OFF, monitor-only
+import { GrowthAlertsModule } from './modules/growth-alerts/growth-alerts.module'; // G1.1 — Smart Alerts Engine (shadow, gated OFF, aucun envoi)
+import { GrowthInterestsModule } from './modules/growth-interests/growth-interests.module'; // G1.2A — Interest Graph Engine (shadow, gated OFF, profils d'intérêt)
+import { GrowthRecommendationsModule } from './modules/growth-recommendations/growth-recommendations.module'; // G1.2B — Recommendation Core (shadow, gated OFF, explicable)
+import { GrowthRecommendationsActivationModule } from './modules/growth-recommendations-activation/growth-recommendations-activation.module'; // G1.3 — Activation shadow (Smart Alerts + Homepage consumers)
+import { GrowthSeoModule } from './modules/growth-seo/growth-seo.module'; // G1.4 — SEO Intelligence Engine (shadow, gated OFF, ne publie rien)
+import { GrowthExperimentsModule } from './modules/growth-experiments/growth-experiments.module'; // G1.4A — Feature Management Platform (gated OFF, aucune expé active)
+import { GrowthPlacementsModule } from './modules/growth-placements/growth-placements.module'; // G2.1 — Placement Engine (shadow, gated OFF, aucun affichage réel)
+import { GrowthReadinessModule } from './modules/growth-readiness/growth-readiness.module'; // G2.3 — Production Readiness (validation, whitelist, pipeline, drill)
+import { WorkflowAuditModule } from './modules/workflow-audit/workflow-audit.module'; // Sprint V2 — Moteur d'audit Workflow READ-ONLY, gated WORKFLOW_AUDIT_ENABLED OFF
+import { FraudControlModule } from './modules/fraud-control/fraud-control.module'; // F1.2D — Contrôle Fraude (alerte+analyse, additif)
+import { SecurityEngineModule } from './modules/security-engine/security-engine.module'; // SPRINT 6 — guard global monitor-only (inerte tant que flags OFF)
+import { MigrationsService } from './database/migrations.service';
+
+import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
+
 @Module({
   imports: [
+    ScheduleModule.forRoot(),
+    ThrottlerModule.forRoot([{
+      // NB: le nom DOIT être 'default' pour matcher les @Throttle({ default: {...} })
+      // des contrôleurs (login 10/min, register 5/min, …). Nommé 'global' auparavant,
+      // les overrides par route étaient donc ignorés (tout retombait sur 120/min).
+      name: 'default',
+      ttl: 60000,   // 1-minute window
+      limit: 120,   // 120 requests per minute (défaut global, par IP client réelle)
+    }]),
+    SellerSpaceModule,
+    LotPhotosModule,
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
@@ -31,7 +95,11 @@ import { SalesModule } from './modules/sales/sales.module';
         password: config.get<string>('DB_PASSWORD'),
         database: config.get<string>('DB_NAME'),
         autoLoadEntities: true,
-        synchronize: false,
+        // SECURITY: synchronize MUST be false in production to avoid accidental schema drift/data loss
+        synchronize: !['production', 'prod'].includes(config.get<string>('NODE_ENV', 'development')),
+        ssl: config.get<string>('NODE_ENV') === 'production'
+          ? { rejectUnauthorized: false }
+          : false,
       }),
     }),
 
@@ -45,8 +113,67 @@ import { SalesModule } from './modules/sales/sales.module';
     UploadsModule,
     BidsModule,
     SalesModule,
+    EmailModule,
+    ContactModule,
+    IntegrationsModule,
+    DocumentsModule,
+    PricingModule,
+    SecurityModule,
+    CgvModule,
+    AddressesModule,
+    PaymentsModule,
+    BankingConfigurationModule,
+    AnalyticsModule,
+    SitemapModule,
+    PrerenderModule,
+    SmsModule,
+    SaleRegistrationsModule,
+    SellerReviewsModule,
+    CronModule,
+    UserAlertsModule,
+    SupervisorsModule,
+    CancellationsModule,
+    LegalModule,
+    VersioningModule,
+    WorkflowControlModule, // Phase 2-3 — Workflow Control Center (health checks + validation rules + scan)
+    LegalDocumentsModule,  // Phase PV 2026-05-26 — Procès-Verbaux Numériques d'Huissier
+    BailiffBillingModule,  // Sprint Facturation Huissier 2026-06 — gated par BAILIFF_BILLING_ENABLED
+    SellerSettlementModule, // F0.3 — État de règlement vendeur (gaté FINANCIAL_SETTLEMENT_ENGINE_ENABLED)
+    SupportModule,          // F1.3 — Support Client (Incrément 1) — tables support_tickets / support_ticket_messages
+    FraudControlModule,     // F1.2D — Contrôle Fraude (EXPLOITATION) — tables fraud_alerts / fraud_alert_events
+    CrmModule,              // CRM Admin MVP — gated par CRM_ENABLED — table crm_client_profiles (isolée, additive)
+    LeadsModule,            // Import leads (FB Lead Ads) → compte provisionné + CRM — gated LEAD_IMPORT_ENABLED (additif)
+    SecurityEngineModule,   // SPRINT 6 — Risk Engine + SecurityRiskGuard global MONITOR ONLY (flags OFF par défaut)
+    GrowthFoundationsModule, // Sprint G0.2 — Fondations event-driven (outbox/queue/workers) ADDITIF, gated OFF par défaut, INERTE sans ENV
+    GrowthEngineModule,      // Sprint G0.3 — Cœur Growth (consent RGPD, registres, segmentation, campaigns, tracking, feed, dashboard, kill-switch) ADDITIF, OFF/monitor-only, aucun appel externe
+    GrowthAlertsModule,      // Sprint G1.1 — Smart Alerts Engine (matching/frequency/priorité/scheduler/consent) ADDITIF, gated growth.alerts.enabled OFF, SHADOW, AUCUN envoi
+    GrowthInterestsModule,   // Sprint G1.2A — Interest Graph Engine (signals/scoring 0-100/decay/segments) ADDITIF, gated growth.interests.enabled OFF, SHADOW, source unique de vérité des intérêts
+    GrowthRecommendationsModule, // Sprint G1.2B — Recommendation Core (scoring explicable/cache/replay) ADDITIF, gated growth.recommendations.enabled OFF, SHADOW, seule source des recommandations
+    GrowthRecommendationsActivationModule, // Sprint G1.3 — Activation shadow (Smart Alerts + Homepage consomment la reco) ADDITIF, tout OFF, aucun envoi/affichage forcé
+    GrowthSeoModule,         // Sprint G1.4 — SEO Intelligence Engine (landing pages/meta/JSON-LD/sitemaps) ADDITIF, gated growth.seoEngine.enabled OFF, SHADOW, ne publie rien
+    GrowthExperimentsModule, // Sprint G1.4A — Feature Management Platform (A/B, rollout, canary, guard rails, rollback auto) ADDITIF, gated growth.experiments.enabled OFF, aucune expé active
+    GrowthPlacementsModule,  // Sprint G2.1 — Placement Engine (décide où/quoi/combien afficher via FeatureDecision + Reco Core) ADDITIF, gated growth.placements.enabled OFF, SHADOW, aucun affichage réel
+    GrowthReadinessModule,   // Sprint G2.3 — Production Readiness (validation pipeline, whitelist testeurs internes, canary policy, rollback drill) ADDITIF, lecture seule
+    WorkflowAuditModule,     // Sprint V2 — Moteur d'audit Workflow READ-ONLY (runs/findings) ADDITIF, gated WORKFLOW_AUDIT_ENABLED OFF, aucune mutation métier, aucun cron
   ],
   controllers: [AppController],
-  providers: [],
+  providers: [
+    // ─── H2: DENY BY DEFAULT ───────────────────────────────────────────────
+    // JwtAuthGuard is applied globally. Every route that should be publicly
+    // accessible MUST be decorated with @Public().
+    {
+      provide: APP_GUARD,
+      useClass: JwtAuthGuard,
+    },
+    // Global rate-limiting guard (120 req/min default, overrideable with @Throttle).
+    // ProxyThrottlerGuard clé sur la VRAIE IP client (CF-Connecting-IP / X-Forwarded-For)
+    // et non l'IP de l'ALB — sinon tous les clients partagent le même quota.
+    {
+      provide: APP_GUARD,
+      useClass: ProxyThrottlerGuard,
+    },
+    // Migrations auto-exécutées au démarrage (IF NOT EXISTS — idempotentes)
+    MigrationsService,
+  ],
 })
 export class AppModule {}

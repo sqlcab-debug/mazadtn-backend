@@ -1,0 +1,831 @@
+<!DOCTYPE html>
+<html lang="ar" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>محضر معاينة رقمي - Procès-Verbal Numérique</title>
+  <style>
+    /* ═══════════════════════════════════════════════════════════════
+       FONTS — Polices locales (Alpine: font-noto-arabic + font-noto)
+       Pas de Google Fonts CDN pour éviter les timeouts réseau ECS
+       ═══════════════════════════════════════════════════════════════ */
+    @font-face {
+      font-family: 'NotoArabic';
+      src: local('Noto Naskh Arabic'),
+           local('NotoNaskhArabic'),
+           local('Noto Sans Arabic'),
+           local('NotoSansArabic');
+      font-weight: normal;
+    }
+    @font-face {
+      font-family: 'NotoArabic';
+      src: local('Noto Naskh Arabic Bold'),
+           local('NotoNaskhArabic-Bold'),
+           local('Noto Sans Arabic Bold'),
+           local('NotoSansArabic-Bold');
+      font-weight: bold;
+    }
+    @font-face {
+      font-family: 'NotoLatin';
+      src: local('Noto Sans'),
+           local('NotoSans'),
+           local('DejaVu Sans'),
+           local('Liberation Sans'),
+           local('FreeSans');
+      font-weight: normal;
+    }
+    @font-face {
+      font-family: 'NotoLatin';
+      src: local('Noto Sans Bold'),
+           local('NotoSans-Bold'),
+           local('DejaVu Sans Bold'),
+           local('Liberation Sans Bold');
+      font-weight: bold;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       RESET & BASE
+       ═══════════════════════════════════════════════════════════════ */
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    html { font-size: 10pt; }
+
+    body {
+      font-family: 'NotoLatin', 'DejaVu Sans', Arial, sans-serif;
+      color: #1a1a2e;
+      background: #ffffff;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       RTL / LTR
+       ═══════════════════════════════════════════════════════════════ */
+    .rtl {
+      direction: rtl;
+      text-align: right;
+      font-family: 'NotoArabic', 'Noto Naskh Arabic', 'Noto Sans Arabic', serif;
+    }
+
+    .ltr {
+      direction: ltr;
+      text-align: left;
+      font-family: 'NotoLatin', 'Noto Sans', Arial, sans-serif;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       PAGE BREAKS
+       ═══════════════════════════════════════════════════════════════ */
+    .page {
+      width: 210mm;
+      min-height: 297mm;
+      padding: 15mm 18mm;
+      margin: 0 auto;
+      position: relative;
+      page-break-after: always;
+      background: #ffffff;
+    }
+
+    .page:last-child {
+      page-break-after: auto;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       HEADER
+       ═══════════════════════════════════════════════════════════════ */
+    .header-bar {
+      height: 4px;
+      background: linear-gradient(90deg, #1a1a2e 0%, #2c3e7a 50%, #c0392b 100%);
+      margin-bottom: 12px;
+    }
+
+    .header-logo-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+    }
+
+    .header-official-badge {
+      display: inline-block;
+      background: #1a1a2e;
+      color: #fff;
+      padding: 3px 10px;
+      border-radius: 3px;
+      font-size: 8pt;
+      letter-spacing: 1px;
+      font-family: 'NotoArabic', 'Noto Naskh Arabic', serif;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       DOCUMENT NUMBER BANNER
+       ═══════════════════════════════════════════════════════════════ */
+    .doc-number-banner {
+      background: #f5f7fb;
+      border-left: 4px solid #c0392b;
+      padding: 8px 12px;
+      margin: 10px 0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .doc-number-banner.rtl-banner {
+      border-left: none;
+      border-right: 4px solid #c0392b;
+    }
+
+    .doc-number-label {
+      font-size: 8pt;
+      color: #666;
+      font-weight: 600;
+      letter-spacing: 0.5px;
+      font-family: 'NotoArabic', 'NotoLatin', Arial, sans-serif;
+    }
+
+    .doc-number-value {
+      font-size: 11pt;
+      font-weight: 700;
+      color: #1a1a2e;
+      font-family: 'Courier New', 'DejaVu Sans Mono', monospace;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       TITLE
+       ═══════════════════════════════════════════════════════════════ */
+    .page-title {
+      text-align: center;
+      margin: 12px 0 8px;
+    }
+
+    .page-title h1 {
+      font-size: 15pt;
+      font-weight: 700;
+      color: #1a1a2e;
+      line-height: 1.5;
+    }
+
+    .page-title h2 {
+      font-size: 10pt;
+      color: #c0392b;
+      font-weight: 600;
+      margin-top: 4px;
+    }
+
+    .title-divider {
+      height: 2px;
+      background: linear-gradient(90deg, transparent, #1a1a2e 30%, #1a1a2e 70%, transparent);
+      margin: 8px auto;
+      width: 80%;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       SECTIONS
+       ═══════════════════════════════════════════════════════════════ */
+    .section {
+      margin: 10px 0;
+    }
+
+    .section-title {
+      background: #eaf0fb;
+      padding: 5px 10px;
+      font-size: 9.5pt;
+      font-weight: 700;
+      color: #1a1a2e;
+      border-radius: 2px;
+      margin-bottom: 0;
+      border-bottom: 1px solid #d0d8f0;
+    }
+
+    .section-title.ar {
+      font-family: 'NotoArabic', 'Noto Naskh Arabic', 'Noto Sans Arabic', serif;
+      font-size: 10pt;
+      text-align: right;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       DATA TABLE
+       ═══════════════════════════════════════════════════════════════ */
+    .data-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 1px solid #e8e8e8;
+    }
+
+    .data-table td {
+      padding: 5px 9px;
+      font-size: 9pt;
+      vertical-align: middle;
+      border-bottom: 1px solid #f0f0f0;
+    }
+
+    .data-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .data-table .label {
+      font-weight: 600;
+      color: #555;
+      width: 38%;
+      background: #fafafa;
+      border-right: 1px solid #eee;
+    }
+
+    .data-table .value {
+      color: #1a1a2e;
+      width: 62%;
+      word-break: break-word;
+    }
+
+    /* RTL table — inverse colonne label/valeur */
+    .data-table.rtl .label {
+      text-align: right;
+      font-family: 'NotoArabic', 'Noto Naskh Arabic', serif;
+      border-right: none;
+      border-left: 1px solid #eee;
+    }
+
+    .data-table.rtl .value {
+      text-align: right;
+      font-family: 'NotoArabic', 'Noto Naskh Arabic', serif;
+    }
+
+    .mono {
+      font-family: 'Courier New', 'DejaVu Sans Mono', monospace !important;
+      font-size: 8pt !important;
+      direction: ltr !important;
+      text-align: left !important;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       HASH CHAIN BOX
+       ═══════════════════════════════════════════════════════════════ */
+    .hash-box {
+      background: #0f0f23;
+      color: #a0f0a0;
+      padding: 8px 10px;
+      border-radius: 4px;
+      font-family: 'Courier New', 'DejaVu Sans Mono', monospace;
+      font-size: 7pt;
+      margin: 0;
+      word-break: break-all;
+      line-height: 2;
+      direction: ltr;
+      text-align: left;
+    }
+
+    .hash-label {
+      color: #6080c0;
+      font-weight: 700;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       QR CODE SECTION
+       ═══════════════════════════════════════════════════════════════ */
+    .qr-section {
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+      padding: 10px;
+      background: #fafafa;
+      border: 1px solid #e8e8e8;
+    }
+
+    .qr-container {
+      flex-shrink: 0;
+    }
+
+    .qr-container img {
+      width: 90px;
+      height: 90px;
+      border: 2px solid #1a1a2e;
+      border-radius: 4px;
+      display: block;
+    }
+
+    .qr-text {
+      flex: 1;
+      font-size: 8.5pt;
+      color: #444;
+      line-height: 1.6;
+    }
+
+    .qr-url {
+      color: #1a5276;
+      font-family: 'Courier New', 'DejaVu Sans Mono', monospace;
+      font-size: 7pt;
+      word-break: break-all;
+      font-weight: 600;
+      direction: ltr;
+      text-align: left;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       WATERMARK
+       ═══════════════════════════════════════════════════════════════ */
+    .watermark {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%) rotate(-45deg);
+      font-size: 60pt;
+      font-weight: 900;
+      color: rgba(26, 26, 46, 0.04);
+      pointer-events: none;
+      user-select: none;
+      white-space: nowrap;
+      z-index: 0;
+    }
+
+    .page-content {
+      position: relative;
+      z-index: 1;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       IMMUTABILITY WARNING
+       ═══════════════════════════════════════════════════════════════ */
+    .immutable-warning {
+      background: #fff8e1;
+      border: 1px solid #f0c040;
+      border-radius: 3px;
+      padding: 6px 10px;
+      font-size: 8.5pt;
+      margin: 8px 0;
+      color: #7a5000;
+      line-height: 1.6;
+    }
+
+    .immutable-warning.ar {
+      font-family: 'NotoArabic', 'Noto Naskh Arabic', 'Noto Sans Arabic', serif;
+      font-size: 9.5pt;
+      direction: rtl;
+      text-align: right;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       FOOTER
+       ═══════════════════════════════════════════════════════════════ */
+    .page-footer {
+      position: absolute;
+      bottom: 12mm;
+      left: 18mm;
+      right: 18mm;
+    }
+
+    .footer-divider {
+      height: 2px;
+      background: linear-gradient(90deg, #1a1a2e, #c0392b);
+      margin-bottom: 6px;
+    }
+
+    .footer-legal {
+      text-align: center;
+      font-size: 9pt;
+      font-weight: 700;
+      color: #c0392b;
+      padding: 4px 0;
+    }
+
+    .footer-legal.ar {
+      font-family: 'NotoArabic', 'Noto Naskh Arabic', 'Noto Sans Arabic', serif;
+      font-size: 11pt;
+      direction: rtl;
+    }
+
+    .footer-sub {
+      text-align: center;
+      font-size: 7pt;
+      color: #888;
+      margin-top: 2px;
+      font-family: 'Courier New', monospace;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       PRINT
+       ═══════════════════════════════════════════════════════════════ */
+    @media print {
+      .page { page-break-after: always; }
+      .page:last-child { page-break-after: auto; }
+    }
+
+    @page {
+      size: A4;
+      margin: 0;
+    }
+  </style>
+</head>
+<body>
+
+<!-- ═══════════════════════════════════════════════════════════════
+     PAGE 1 — ARABE (النسخة العربية الرسمية)
+     ═══════════════════════════════════════════════════════════════ -->
+<div class="page rtl">
+  <div class="watermark" style="font-family:'NotoArabic',serif;">{{WATERMARK_AR}}</div>
+  <div class="page-content">
+
+    <!-- Header -->
+    <div class="header-bar"></div>
+    <div class="header-logo-row">
+      <svg xmlns="http://www.w3.org/2000/svg" width="74" height="32"><rect width="74" height="32" fill="#1a1a2e"/><text x="4" y="22" font-weight="bold"><tspan fill="#c0392b">Mazad</tspan><tspan fill="#fff">TN</tspan></text></svg>
+      <span class="header-official-badge">وثيقة رسمية</span>
+    </div>
+
+    <!-- Document number banners -->
+    <div class="doc-number-banner rtl-banner">
+      <span class="doc-number-label" style="font-family:'NotoArabic',serif;">رقم المحضر</span>
+      <span class="doc-number-value">{{DOCUMENT_NUMBER}}</span>
+    </div>
+    <div class="doc-number-banner rtl-banner" style="background:#fff3cd; border-color:#1a1a2e;">
+      <span class="doc-number-label" style="font-family:'NotoArabic',serif;">المرجع العربي</span>
+      <span class="doc-number-value" style="font-family:'NotoArabic',serif;">{{DOCUMENT_NUMBER_AR}}</span>
+    </div>
+
+    <!-- Title -->
+    <div class="page-title">
+      <h1 style="font-family:'NotoArabic','Noto Naskh Arabic',serif;">محضر معاينة ومصادقة إلكتروني</h1>
+      <h2 style="font-family:'NotoArabic','Noto Naskh Arabic',serif;">منصة مزادTN الرسمية للمزادات القضائية</h2>
+      <div class="title-divider"></div>
+    </div>
+
+    <!-- Section 1 : Action -->
+    <div class="section">
+      <div class="section-title ar">١ — نوع الإجراء القانوني</div>
+      <table class="data-table rtl">
+        <tr>
+          <td class="label">الإجراء المنجز</td>
+          <td class="value" style="font-weight:700; color:#c0392b;">{{ACTION_LABEL_AR}}</td>
+        </tr>
+        <tr>
+          <td class="label">تاريخ الإنشاء (UTC)</td>
+          <td class="value mono">{{GENERATED_AT_UTC}}</td>
+        </tr>
+        <tr>
+          <td class="label">تاريخ الإنشاء (تونس)</td>
+          <td class="value">{{GENERATED_AT_TN}}</td>
+        </tr>
+      </table>
+    </div>
+
+    <!-- Section 2 : Identité -->
+    <div class="section">
+      <div class="section-title ar">٢ — هوية المنفذ</div>
+      <table class="data-table rtl">
+        <tr>
+          <td class="label">الصفة القانونية</td>
+          <td class="value" style="font-weight:600;">{{ACTOR_ROLE_AR}}</td>
+        </tr>
+        <tr>
+          <td class="label">الاسم الكامل</td>
+          <td class="value">{{ACTOR_NAME}}</td>
+        </tr>
+        <tr>
+          <td class="label">البريد الإلكتروني</td>
+          <td class="value mono">{{ACTOR_EMAIL}}</td>
+        </tr>
+        <tr>
+          <td class="label">المعرّف</td>
+          <td class="value mono" style="font-size:7.5pt;">{{ACTOR_ID}}</td>
+        </tr>
+        <tr>
+          <td class="label">عنوان IP</td>
+          <td class="value mono">{{IP_ADDRESS}}</td>
+        </tr>
+      </table>
+    </div>
+
+    <!-- Section 3 : Vente -->
+    {{#IF_SALE_START}}
+    <div class="section">
+      <div class="section-title ar">٣ — بيانات المزاد</div>
+      <table class="data-table rtl">
+        <tr>
+          <td class="label">رقم البيع</td>
+          <td class="value mono">{{SALE_REFERENCE}}</td>
+        </tr>
+        <tr>
+          <td class="label">عنوان البيع</td>
+          <td class="value">{{SALE_TITLE}}</td>
+        </tr>
+        <tr>
+          <td class="label">الحالة</td>
+          <td class="value" style="font-weight:600;">{{SALE_STATUS_AR}}</td>
+        </tr>
+        <tr>
+          <td class="label">البائع</td>
+          <td class="value">{{SELLER_NAME}}</td>
+        </tr>
+        <tr>
+          <td class="label">عدد اللوتات</td>
+          <td class="value mono">{{LOTS_COUNT}}</td>
+        </tr>
+        <tr>
+          <td class="label">مبلغ الكفالة</td>
+          <td class="value">{{DEPOSIT_AMOUNT}} دينار تونسي</td>
+        </tr>
+        <tr>
+          <td class="label">تاريخ البداية</td>
+          <td class="value">{{SALE_STARTS_AT}}</td>
+        </tr>
+        <tr>
+          <td class="label">تاريخ النهاية</td>
+          <td class="value">{{SALE_ENDS_AT}}</td>
+        </tr>
+      </table>
+    </div>
+    {{#IF_SALE_END}}
+
+    <!-- Section 3bis : Règlement financier officiel (F0.2) -->
+    {{#IF_FINANCIAL_START}}
+    <div class="section">
+      <div class="section-title ar">٣ مكرر — التسوية المالية الرسمية</div>
+      <table class="data-table rtl">
+        <tr>
+          <td class="label">السعر النهائي</td>
+          <td class="value" style="font-weight:700;">{{FIN_ADJUDICATION_PRICE}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">عمولة مزاد تونس (تتضمن الأداء)</td>
+          <td class="value">{{FIN_PLATFORM_TTC}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">عمولة العدل المنفذ (تتضمن الأداء)</td>
+          <td class="value">{{FIN_BAILIFF_TTC}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">صافي المبلغ المستحق للبائع</td>
+          <td class="value" style="font-weight:700; color:#1a5276;">{{FIN_SELLER_NET}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">ملاحظة جبائية</td>
+          <td class="value">الأداء على القيمة المضافة متضمن في العمولات</td>
+        </tr>
+        <tr>
+          <td class="label">مرجع التسوية</td>
+          <td class="value mono">{{FIN_SETTLEMENT_ID}}</td>
+        </tr>
+        <tr>
+          <td class="label">تاريخ التسوية</td>
+          <td class="value">{{FIN_SETTLEMENT_DATE}}</td>
+        </tr>
+        <tr>
+          <td class="label">حالة التسوية</td>
+          <td class="value" style="font-weight:600;">{{FIN_SETTLEMENT_STATUS}}</td>
+        </tr>
+        <tr>
+          <td class="label">بصمة الوثيقة المالية</td>
+          <td class="value mono">{{PV_HASH}}</td>
+        </tr>
+      </table>
+      <div class="immutable-warning ar" style="margin-top:6px;">📄 وثيقة موقّعة إلكترونيًا. المبالغ مطابقة للتسوية المالية الرسمية ولا يمكن تعديلها.</div>
+    </div>
+    {{#IF_FINANCIAL_END}}
+
+    <!-- Section 4 : Preuves crypto -->
+    <div class="section">
+      <div class="section-title ar">٤ — التوقيع الرقمي وسلسلة الإثبات</div>
+      <div class="hash-box">
+<span class="hash-label">ALGO    :</span> {{SIGNATURE_ALGORITHM}}
+<span class="hash-label">SIG_ID  :</span> {{SIGNATURE_ID}}
+<span class="hash-label">PREV    :</span> {{PREVIOUS_HASH}}
+<span class="hash-label">CURRENT :</span> {{CURRENT_HASH}}
+      </div>
+    </div>
+
+    <!-- Section 5 : QR -->
+    <div class="section">
+      <div class="section-title ar">٥ — رمز التحقق (QR Code)</div>
+      <div class="qr-section" style="flex-direction:row-reverse;">
+        <div class="qr-container">
+          <img src="{{QR_DATA_URL}}" alt="QR Code de vérification" />
+        </div>
+        <div class="qr-text rtl" style="font-family:'NotoArabic','Noto Naskh Arabic',serif;">
+          <p style="font-weight:700; margin-bottom:6px; font-size:9pt;">رابط التحقق من صحة الوثيقة:</p>
+          <p class="qr-url">{{VERIFY_URL}}</p>
+          <p style="margin-top:8px; font-size:8pt; color:#666; direction:rtl;">
+            يمكن لأي جهة قضائية أو إدارية التحقق من صحة هذه الوثيقة عبر مسح الرمز أو زيارة الرابط المذكور.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Avertissement d'immuabilité -->
+    <div class="immutable-warning ar">
+      ⚠️ تنبيه: هذه الوثيقة الرقمية غير قابلة للتعديل أو الحذف. أي محاولة للتلاعب بمحتواها تُعدّ مخالفة قانونية يعاقب عليها القانون التونسي. يتم الاحتفاظ بنسخ آمنة مشفرة في سجلات المنصة.
+    </div>
+
+  </div><!-- /page-content -->
+
+  <!-- Footer Page 1 -->
+  <div class="page-footer rtl">
+    <div class="footer-divider"></div>
+    <div class="footer-legal ar">النسخة العربية هي النسخة القانونية المعتمدة</div>
+    <div class="footer-sub">{{DOCUMENT_NUMBER}} — صفحة ١/٢ — MazadTN — {{GENERATED_AT_UTC}}</div>
+  </div>
+</div>
+
+
+<!-- ═══════════════════════════════════════════════════════════════
+     PAGE 2 — FRANÇAIS (Version informative)
+     ═══════════════════════════════════════════════════════════════ -->
+<div class="page ltr">
+  <div class="watermark">{{WATERMARK_FR}}</div>
+  <div class="page-content">
+
+    <!-- Header -->
+    <div class="header-bar"></div>
+    <div class="header-logo-row">
+      <svg xmlns="http://www.w3.org/2000/svg" width="74" height="32"><rect width="74" height="32" fill="#1a1a2e"/><text x="4" y="22" font-weight="bold"><tspan fill="#c0392b">Mazad</tspan><tspan fill="#fff">TN</tspan></text></svg>
+      <span class="header-official-badge" style="font-family:'NotoLatin',Arial,sans-serif; letter-spacing:1px;">Document Officiel</span>
+    </div>
+
+    <!-- Document number banner -->
+    <div class="doc-number-banner">
+      <span class="doc-number-label" style="font-family:'NotoLatin',Arial,sans-serif;">N° Document</span>
+      <span class="doc-number-value">{{DOCUMENT_NUMBER}}</span>
+    </div>
+
+    <!-- Title -->
+    <div class="page-title">
+      <h1 style="font-family:'NotoLatin',Arial,sans-serif;">Procès-Verbal Numérique de Validation Juridique</h1>
+      <h2 style="font-family:'NotoLatin',Arial,sans-serif;">{{ACTION_LABEL_FR}}</h2>
+      <div class="title-divider"></div>
+    </div>
+
+    <!-- Section 1 : Action -->
+    <div class="section">
+      <div class="section-title">1. ACTION JURIDIQUE</div>
+      <table class="data-table">
+        <tr>
+          <td class="label">Action réalisée</td>
+          <td class="value" style="font-weight:700; color:#c0392b;">{{ACTION_LABEL_FR}}</td>
+        </tr>
+        <tr>
+          <td class="label">Date/heure (UTC)</td>
+          <td class="value mono">{{GENERATED_AT_UTC}}</td>
+        </tr>
+        <tr>
+          <td class="label">Date/heure (Tunisie)</td>
+          <td class="value">{{GENERATED_AT_TN}}</td>
+        </tr>
+      </table>
+    </div>
+
+    <!-- Section 2 : Acteur -->
+    <div class="section">
+      <div class="section-title">2. IDENTITÉ DE L'INTERVENANT</div>
+      <table class="data-table">
+        <tr>
+          <td class="label">Rôle</td>
+          <td class="value" style="font-weight:600;">{{ACTOR_ROLE_FR}}</td>
+        </tr>
+        <tr>
+          <td class="label">Nom et prénom</td>
+          <td class="value">{{ACTOR_NAME}}</td>
+        </tr>
+        <tr>
+          <td class="label">Email</td>
+          <td class="value mono">{{ACTOR_EMAIL}}</td>
+        </tr>
+        <tr>
+          <td class="label">Identifiant</td>
+          <td class="value mono" style="font-size:7.5pt;">{{ACTOR_ID}}</td>
+        </tr>
+        <tr>
+          <td class="label">Adresse IP</td>
+          <td class="value mono">{{IP_ADDRESS}}</td>
+        </tr>
+      </table>
+    </div>
+
+    <!-- Section 3 : Vente -->
+    {{#IF_SALE_START}}
+    <div class="section">
+      <div class="section-title">3. VENTE AUX ENCHÈRES</div>
+      <table class="data-table">
+        <tr>
+          <td class="label">Référence</td>
+          <td class="value mono">{{SALE_REFERENCE}}</td>
+        </tr>
+        <tr>
+          <td class="label">Titre</td>
+          <td class="value">{{SALE_TITLE}}</td>
+        </tr>
+        <tr>
+          <td class="label">Statut</td>
+          <td class="value" style="font-weight:600;">{{SALE_STATUS_FR}}</td>
+        </tr>
+        <tr>
+          <td class="label">Vendeur</td>
+          <td class="value">{{SELLER_NAME}}</td>
+        </tr>
+        <tr>
+          <td class="label">Nombre de lots</td>
+          <td class="value mono">{{LOTS_COUNT}}</td>
+        </tr>
+        <tr>
+          <td class="label">Caution</td>
+          <td class="value">{{DEPOSIT_AMOUNT}} TND</td>
+        </tr>
+        <tr>
+          <td class="label">Date début</td>
+          <td class="value">{{SALE_STARTS_AT}}</td>
+        </tr>
+        <tr>
+          <td class="label">Date fin</td>
+          <td class="value">{{SALE_ENDS_AT}}</td>
+        </tr>
+      </table>
+    </div>
+    {{#IF_SALE_END}}
+
+    <!-- Section 3bis : Règlement financier officiel (F0.2) -->
+    {{#IF_FINANCIAL_START}}
+    <div class="section">
+      <div class="section-title">3 bis. RÈGLEMENT FINANCIER OFFICIEL</div>
+      <table class="data-table">
+        <tr>
+          <td class="label">Prix adjugé</td>
+          <td class="value" style="font-weight:700;">{{FIN_ADJUDICATION_PRICE}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">Commission MazadTN TTC</td>
+          <td class="value">{{FIN_PLATFORM_TTC}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">Commission Huissier TTC</td>
+          <td class="value">{{FIN_BAILIFF_TTC}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">Net vendeur</td>
+          <td class="value" style="font-weight:700; color:#1a5276;">{{FIN_SELLER_NET}} {{FIN_CURRENCY}}</td>
+        </tr>
+        <tr>
+          <td class="label">TVA</td>
+          <td class="value">TVA comprise dans les commissions TTC ({{FIN_VAT_RATE}}%)</td>
+        </tr>
+        <tr>
+          <td class="label">Réf. règlement</td>
+          <td class="value mono">{{FIN_SETTLEMENT_ID}}</td>
+        </tr>
+        <tr>
+          <td class="label">Date règlement</td>
+          <td class="value">{{FIN_SETTLEMENT_DATE}}</td>
+        </tr>
+        <tr>
+          <td class="label">Statut règlement</td>
+          <td class="value" style="font-weight:600;">{{FIN_SETTLEMENT_STATUS}}</td>
+        </tr>
+        <tr>
+          <td class="label">Empreinte financière (PV Hash)</td>
+          <td class="value mono">{{PV_HASH}}</td>
+        </tr>
+      </table>
+      <div class="immutable-warning" style="margin-top:6px;">📄 Document signé électroniquement (signature {{SIGNATURE_ALGORITHM}}). Les montants sont issus du règlement financier officiel et lui sont strictement identiques. L'acheteur paie uniquement le prix adjugé ; les commissions sont déduites du règlement vendeur.</div>
+    </div>
+    {{#IF_FINANCIAL_END}}
+
+    <!-- Section 4 : Preuves crypto -->
+    <div class="section">
+      <div class="section-title">4. PREUVES CRYPTOGRAPHIQUES</div>
+      <div class="hash-box">
+<span class="hash-label">ALGO    :</span> {{SIGNATURE_ALGORITHM}}
+<span class="hash-label">SIG_ID  :</span> {{SIGNATURE_ID}}
+<span class="hash-label">PREV    :</span> {{PREVIOUS_HASH}}
+<span class="hash-label">CURRENT :</span> {{CURRENT_HASH}}
+      </div>
+    </div>
+
+    <!-- Section 5 : QR -->
+    <div class="section">
+      <div class="section-title">5. CODE QR DE VÉRIFICATION</div>
+      <div class="qr-section">
+        <div class="qr-container">
+          <img src="{{QR_DATA_URL}}" alt="QR Code de vérification" />
+        </div>
+        <div class="qr-text">
+          <p style="font-weight:700; margin-bottom:6px;">URL de vérification du document :</p>
+          <p class="qr-url">{{VERIFY_URL}}</p>
+          <p style="margin-top:8px; font-size:8pt; color:#666;">
+            Ce document peut être vérifié par toute autorité judiciaire ou administrative
+            en scannant le code QR ou en accédant à l'URL ci-dessus.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Immuabilité -->
+    <div class="immutable-warning">
+      🔒 Document immuable — Ce procès-verbal numérique est protégé par une signature cryptographique ({{SIGNATURE_ALGORITHM}}) et une chaîne de hachage SHA-256. Toute altération est détectable et constitue une infraction pénale en droit tunisien.
+    </div>
+
+  </div><!-- /page-content -->
+
+  <!-- Footer Page 2 -->
+  <div class="page-footer ltr">
+    <div class="footer-divider"></div>
+    <div class="footer-legal">La version arabe fait foi juridiquement.</div>
+    <div class="footer-sub">{{DOCUMENT_NUMBER}} — Page 2/2 — MazadTN — {{GENERATED_AT_UTC}}</div>
+  </div>
+</div>
+
+</body>
+</html>

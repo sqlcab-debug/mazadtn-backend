@@ -1,0 +1,34 @@
+version: 0.2
+
+# PALIER 3.0.4 — Build image backend « Financial Freeze Core » (Inc.1 + Inc.1b).
+# Compile complète via Dockerfile standard (dist frais). Tag immuable traçable.
+# Aucun déploiement ECS, aucune activation de flag ici.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== freeze-core build pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="commission-freeze-core-$(date +%Y%m%d-%H%M%S)"
+      - echo "Image cible = $ECR:$TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== docker build (Dockerfile standard) ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== validation contenu image (modules freeze-core) ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo main=$(test -f dist/main.js && echo OK || echo NO); echo freeze_entity=$(find dist -name lot-financial-snapshot.entity.js|wc -l); echo fss=$(find dist -name financial-settlement.service.js|wc -l); echo payments=$(find dist -name payments.service.js|wc -l); echo salescron=$(find dist -name sales.cron.js|wc -l); echo salessvc=$(find dist -name sales.service.js|wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/freeze-core-built-tag.txt
+      - aws s3 cp /tmp/freeze-core-built-tag.txt "s3://$BUILD_BUCKET/freeze-core-built-tag.txt"
+      - echo "=== DONE tag=$TAG ==="

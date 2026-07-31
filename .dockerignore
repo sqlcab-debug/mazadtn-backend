@@ -1,0 +1,17 @@
+node_modules
+dist
+.git
+.gitignore
+*.md
+*.log
+*.rar
+*.7z
+uploads
+.env
+.env.*
+!.env.example
+test
+coverage
+*.spec.ts
+*.bak*
+src.rar

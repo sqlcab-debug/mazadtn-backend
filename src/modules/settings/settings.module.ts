@@ -7,6 +7,7 @@ import { SettingsService } from "./settings.service";
 @Module({
   imports:[TypeOrmModule.forFeature([AppSetting])],
   controllers:[SettingsController],
-  providers:[SettingsService]
+  providers:[SettingsService],
+  exports:[SettingsService],
 })
 export class SettingsModule{}

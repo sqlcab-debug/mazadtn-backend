@@ -8,10 +8,12 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import { Server, Socket } from 'socket.io';
+import { securityConfig } from '../../config/security.config';
 
 @WebSocketGateway({
   cors: {
-    origin: ['http://localhost:5173'],
+    // Use the same allowed origins as the HTTP CORS config (driven by ALLOWED_ORIGINS env var)
+    origin: securityConfig.cors.allowedOrigins,
     credentials: true,
   },
 })
@@ -55,5 +57,9 @@ export class BidsGateway implements OnGatewayConnection, OnGatewayDisconnect {
 
   emitLotUpdated(lotId: string, payload: any) {
     this.server.to(`lot:${lotId}`).emit('lot_updated', payload);
+  }
+
+  emitLotClosed(lotId: string, payload: any) {
+    this.server.to(`lot:${lotId}`).emit('lot_closed', payload);
   }
 }

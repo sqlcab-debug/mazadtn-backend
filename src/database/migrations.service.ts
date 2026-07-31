@@ -9,10 +9,27 @@
 import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectDataSource } from '@nestjs/typeorm';
 import { DataSource } from 'typeorm';
+import { AUDIT_APPEND_ONLY_STATEMENTS } from './migrations/audit-append-only.ddl';
+import { MigrationRunner } from './migrations/migration-runner';
+import { VERSIONED_MIGRATIONS } from './migrations/versioned-migrations';
+import { SECURITY_ENGINE_STATEMENTS } from './migrations/security-engine.ddl';
+import { GROWTH_FOUNDATIONS_STATEMENTS } from './migrations/growth-foundations.ddl';
+import { GROWTH_ENGINE_STATEMENTS } from './migrations/growth-engine.ddl';
+import { GROWTH_ALERTS_STATEMENTS } from './migrations/growth-alerts.ddl';
+import { GROWTH_INTERESTS_STATEMENTS } from './migrations/growth-interests.ddl';
+import { GROWTH_RECOMMENDATIONS_STATEMENTS } from './migrations/growth-recommendations.ddl';
+import { GROWTH_RECO_ACTIVATION_STATEMENTS } from './migrations/growth-recommendations-activation.ddl';
+import { GROWTH_SEO_STATEMENTS } from './migrations/growth-seo.ddl';
+import { GROWTH_EXPERIMENTS_STATEMENTS } from './migrations/growth-experiments.ddl';
+import { GROWTH_PLACEMENTS_STATEMENTS } from './migrations/growth-placements.ddl';
+import { BANKING_STATEMENTS } from './migrations/banking.ddl';
+import { WORKFLOW_AUDIT_STATEMENTS } from './migrations/workflow-audit.ddl';
+import { WORKFLOW_AUDIT_V4A_STATEMENTS } from './migrations/workflow-audit-v4a.ddl';
 
 @Injectable()
 export class MigrationsService implements OnApplicationBootstrap {
   private readonly logger = new Logger(MigrationsService.name);
+  private runner!: MigrationRunner;
 
   constructor(
     @InjectDataSource()
@@ -21,23 +38,43 @@ export class MigrationsService implements OnApplicationBootstrap {
 
   async onApplicationBootstrap(): Promise<void> {
     this.logger.log('Running startup DB migrations...');
+    // P0-2 — runner observable (compteurs + schema_migrations + log ERROR complet)
+    this.runner = new MigrationRunner(
+      (sql, params) => this.dataSource.query(sql, params),
+      this.logger,
+    );
+    await this.runner.ensureSchemaMigrationsTable();
+
     try {
       await this.runMigrations();
-      this.logger.log('✅ DB migrations completed.');
     } catch (err: any) {
-      this.logger.error(`Migration error (non-fatal): ${err?.message}`);
+      // Un crash du runner lui-même (hors run()) reste compté et tracé.
+      this.logger.error(
+        `Migration runner crashed: ${err?.message}`,
+        err?.stack,
+      );
+      this.runner.stats.failed++;
+      this.runner.stats.unexpectedErrors.push(`runner: ${err?.message}`);
     }
+
+    const s = this.runner.stats;
+    this.logger.log(
+      `✅ DB migrations done — success=${s.success} failed=${s.failed} skipped=${s.skipped}`,
+    );
+    if (s.failed > 0) {
+      this.logger.error(
+        `[P0-2] ${s.failed} migration(s) en ÉCHEC inattendu : ${s.unexpectedErrors.join(
+          ' | ',
+        )}`,
+      );
+    }
+    // En mode strict (MIGRATIONS_STRICT=true, défaut OFF), refuse de démarrer.
+    this.runner.assertNoFailuresIfStrict();
   }
 
   private async run(label: string, sql: string): Promise<void> {
-    try {
-      await this.dataSource.query(sql);
-      this.logger.log(`  ✓ ${label}`);
-    } catch (err: any) {
-      // Les blocs DO $$ devraient absorber toutes les erreurs,
-      // mais on loggue sans crasher si une erreur inattendue remonte.
-      this.logger.warn(`  ~ ${label}: ${err?.message?.slice(0, 120)}`);
-    }
+    // P0-2 — délègue au runner observable (plus de masquage silencieux).
+    return this.runner.run(label, sql);
   }
 
   private async runMigrations(): Promise<void> {
@@ -71,6 +108,26 @@ export class MigrationsService implements OnApplicationBootstrap {
     await this.run(
       'idx_seller_sales_user',
       `CREATE INDEX IF NOT EXISTS idx_seller_sales_user ON mazadtn.seller_sales(seller_user_id)`,
+    );
+
+    // ── 2026-07-14: Code de retrait acheteur + validation de livraison vendeur ──
+    // pickup_code = code secret remis à l'acheteur au paiement ; le vendeur le vérifie
+    // à la remise du lot → delivery_status passe 'awaiting_pickup' → 'delivered'.
+    await this.run(
+      'payments pickup_code + delivery columns',
+      `DO $$
+       BEGIN
+         ALTER TABLE mazadtn.payments
+           ADD COLUMN IF NOT EXISTS pickup_code     VARCHAR(12),
+           ADD COLUMN IF NOT EXISTS pickup_code_at  TIMESTAMPTZ,
+           ADD COLUMN IF NOT EXISTS delivery_status VARCHAR(30),
+           ADD COLUMN IF NOT EXISTS delivered_at    TIMESTAMPTZ,
+           ADD COLUMN IF NOT EXISTS delivered_by    VARCHAR(255);
+       EXCEPTION
+         WHEN undefined_table        THEN NULL;
+         WHEN insufficient_privilege THEN NULL;
+       END
+       $$`,
     );
 
     // ── 2026-04-23: Caution acheteur + inscriptions ventes ──────────────────
@@ -125,6 +182,38 @@ export class MigrationsService implements OnApplicationBootstrap {
          notes                    TEXT,
          UNIQUE (sale_id, buyer_user_id)
        )`,
+    );
+
+    // ── 2026-07-27: Dunning Phase 3 — forfait de caution sur défaut de paiement ──
+    // Enregistrement SEUL (pas d'encaissement : caution simulée, PSP absent).
+    await this.run(
+      'sale_registrations caution_forfeited columns',
+      `DO $$
+       BEGIN
+         ALTER TABLE mazadtn.sale_registrations
+           ADD COLUMN IF NOT EXISTS caution_forfeited    BOOLEAN NOT NULL DEFAULT false,
+           ADD COLUMN IF NOT EXISTS caution_forfeited_at TIMESTAMPTZ;
+       EXCEPTION
+         WHEN undefined_table        THEN NULL;
+         WHEN insufficient_privilege THEN NULL;
+       END
+       $$`,
+    );
+
+    // 2026-07-10 (RG inscription vente) : horodatage de l'acceptation
+    // « CGV + conditions de la vente » (critère A4). Additif idempotent.
+    await this.run(
+      'sale_registrations.terms_accepted_at',
+      `ALTER TABLE mazadtn.sale_registrations
+         ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ`,
+    );
+
+    // 2026-07-10 (RG KYC par vente) : mode KYC de la vente pour la cascade
+    // global/vente/catégorie. 'inherit' (défaut) = suit le réglage global.
+    await this.run(
+      'sales.kyc_mode',
+      `ALTER TABLE mazadtn.sales
+         ADD COLUMN IF NOT EXISTS kyc_mode VARCHAR(20) NOT NULL DEFAULT 'inherit'`,
     );
 
     // Index
@@ -231,6 +320,22 @@ export class MigrationsService implements OnApplicationBootstrap {
        )`,
     );
 
+    // 2026-06-20 : mot-clé optionnel — filtre les lots par titre (ILIKE) en plus
+    // des catégories. NULL/vide = comportement catégorie seule (rétro-compatible).
+    await this.run(
+      'user_alerts.keyword',
+      `DO $$
+       BEGIN
+         ALTER TABLE mazadtn.user_alerts
+           ADD COLUMN keyword VARCHAR(120);
+       EXCEPTION
+         WHEN duplicate_column       THEN NULL;
+         WHEN undefined_table        THEN NULL;
+         WHEN insufficient_privilege THEN NULL;
+       END
+       $$`,
+    );
+
     await this.run(
       'idx_user_alerts_user_id',
       `CREATE INDEX IF NOT EXISTS idx_user_alerts_user_id
@@ -317,6 +422,21 @@ export class MigrationsService implements OnApplicationBootstrap {
       'idx_users_bailiff_office',
       `CREATE INDEX IF NOT EXISTS idx_users_bailiff_office
        ON mazadtn.users(bailiff_office_id) WHERE bailiff_office_id IS NOT NULL`,
+    );
+
+    // ── 2026-07-24: Import de leads (ex. Facebook Lead Ads) → provenance du compte.
+    // Additif idempotent. NULL = inscription classique (rétro-compatible).
+    await this.run(
+      'users.acquisition_source',
+      `DO $$ BEGIN
+         ALTER TABLE mazadtn.users ADD COLUMN acquisition_source VARCHAR(40);
+       EXCEPTION WHEN duplicate_column THEN NULL; WHEN undefined_table THEN NULL;
+       END $$`,
+    );
+    await this.run(
+      'idx_users_acquisition_source',
+      `CREATE INDEX IF NOT EXISTS idx_users_acquisition_source
+       ON mazadtn.users(acquisition_source) WHERE acquisition_source IS NOT NULL`,
     );
 
     // --- sales : champs huissier / juridique ------------------------------
@@ -454,10 +574,13 @@ export class MigrationsService implements OnApplicationBootstrap {
        END $$`,
     );
 
+    // FIX 2026-05-24 : DB columns en snake_case (entity_id) via @Column name
+    // sur l'entité. Le quoted "entityId" cherchait une colonne inexistante →
+    // index jamais créé (erreur swallowed par IF NOT EXISTS / catch interne).
     await this.run(
       'idx_activity_logs_entity',
       `CREATE INDEX IF NOT EXISTS idx_activity_logs_entity
-       ON mazadtn.activity_logs("entity", "entityId")`,
+       ON mazadtn.activity_logs(entity, entity_id)`,
     );
 
     await this.run(
@@ -707,6 +830,163 @@ export class MigrationsService implements OnApplicationBootstrap {
        ON mazadtn.legal_review_history(sale_id)`,
     );
 
+    // ─── legal_lot_decisions : décision PAR LOT de l'huissier (avis, NON destructif) ──
+    // L'huissier peut valider/refuser chaque lot d'une vente en révision. Enregistrement
+    // seul (badge + audit) : ne publie PAS le lot et ne change PAS l'état de la vente
+    // (la publication reste au niveau vente via le superviseur). UNIQUE(lot_id) → upsert.
+    await this.run(
+      'legal_lot_decisions table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.legal_lot_decisions (
+         id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         lot_id          VARCHAR(64)  NOT NULL,
+         sale_id         VARCHAR(64),
+         decision        VARCHAR(20)  NOT NULL,
+         reason          TEXT,
+         decided_by      UUID,
+         decided_by_role VARCHAR(30),
+         created_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         updated_at      TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         CONSTRAINT uq_legal_lot_decisions_lot UNIQUE (lot_id)
+       )`,
+    );
+
+    await this.run(
+      'idx_legal_lot_decisions_sale',
+      `CREATE INDEX IF NOT EXISTS idx_legal_lot_decisions_sale
+       ON mazadtn.legal_lot_decisions(sale_id)`,
+    );
+
+    // ─── V2.1 huissier : priorité + échéance sur legal_reviews (colonnes additives) ──
+    // `priority` = override manuel éventuel (haute|moyenne|basse) ; sinon la priorité est
+    // DÉRIVÉE de l'ancienneté (created_at) côté requête. `due_at` = échéance optionnelle.
+    // Additif : NULL par défaut → aucun impact sur l'existant.
+    await this.run(
+      'legal_reviews priority/due_at columns',
+      `ALTER TABLE mazadtn.legal_reviews
+         ADD COLUMN IF NOT EXISTS priority VARCHAR(10),
+         ADD COLUMN IF NOT EXISTS due_at TIMESTAMPTZ`,
+    );
+
+    // ─── ÉTAPE 3A HUISSIER — Checklist documentaire juridique (moteur data-driven) ──
+    // Référentiel VERSIONNÉ et configurable des exigences documentaires. Une exigence
+    // n'est EFFECTIVE que si status='approved' AND active=true (et dans sa fenêtre
+    // effective_from/effective_to). Par DÉFAUT la table est VIDE → 0 exigence en prod,
+    // aucune checklist appliquée, aucun blocage. Le contenu métier est fourni séparément
+    // (proposition DRAFT non seedée). Additif + idempotent, tables neuves → 0 impact existant.
+    await this.run(
+      'legal_document_requirements table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.legal_document_requirements (
+         id                   UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         code                 VARCHAR(80)  NOT NULL,
+         label                VARCHAR(255) NOT NULL,
+         description          TEXT,
+         category             VARCHAR(60),
+         sale_type            VARCHAR(60),
+         lot_category_id      VARCHAR(64),
+         procedure_type       VARCHAR(60),
+         jurisdiction         VARCHAR(80),
+         required             BOOLEAN      NOT NULL DEFAULT false,
+         blocking             BOOLEAN      NOT NULL DEFAULT false,
+         allow_not_applicable BOOLEAN      NOT NULL DEFAULT true,
+         active               BOOLEAN      NOT NULL DEFAULT false,
+         status               VARCHAR(20)  NOT NULL DEFAULT 'draft',
+         version              INTEGER      NOT NULL DEFAULT 1,
+         effective_from       TIMESTAMPTZ,
+         effective_to         TIMESTAMPTZ,
+         legal_basis          TEXT,
+         validation_comment   TEXT,
+         validated_by         UUID,
+         validated_at         TIMESTAMPTZ,
+         display_order        INTEGER      NOT NULL DEFAULT 100,
+         validity_days        INTEGER,
+         created_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         updated_at           TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         CONSTRAINT uq_legal_doc_requirements_code_ver UNIQUE (code, version)
+       )`,
+    );
+    await this.run(
+      'idx_legal_doc_requirements_effective',
+      `CREATE INDEX IF NOT EXISTS idx_legal_doc_requirements_effective
+       ON mazadtn.legal_document_requirements(status, active)`,
+    );
+    await this.run(
+      'idx_legal_doc_requirements_category',
+      `CREATE INDEX IF NOT EXISTS idx_legal_doc_requirements_category
+       ON mazadtn.legal_document_requirements(category)`,
+    );
+    await this.run(
+      'idx_legal_doc_requirements_lot_category',
+      `CREATE INDEX IF NOT EXISTS idx_legal_doc_requirements_lot_category
+       ON mazadtn.legal_document_requirements(lot_category_id)`,
+    );
+
+    // Rattachement d'une exigence à un dossier (état par vente). UNIQUE(sale_id, requirement_id)
+    // → upsert idempotent. Statuts : missing|provided|pending_review|verified|rejected|expired|not_applicable.
+    await this.run(
+      'sale_legal_documents table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.sale_legal_documents (
+         id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         sale_id            UUID         NOT NULL,
+         requirement_id     UUID         NOT NULL,
+         requirement_code   VARCHAR(80),
+         document_id        UUID,
+         status             VARCHAR(20)  NOT NULL DEFAULT 'missing',
+         expires_at         TIMESTAMPTZ,
+         submitted_by       UUID,
+         submitted_at       TIMESTAMPTZ,
+         verified_by        UUID,
+         verified_at        TIMESTAMPTZ,
+         rejected_by        UUID,
+         rejected_at        TIMESTAMPTZ,
+         rejection_reason   TEXT,
+         correction_comment TEXT,
+         is_not_applicable  BOOLEAN      NOT NULL DEFAULT false,
+         created_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         updated_at         TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         CONSTRAINT uq_sale_legal_documents UNIQUE (sale_id, requirement_id)
+       )`,
+    );
+    await this.run(
+      'idx_sale_legal_documents_sale',
+      `CREATE INDEX IF NOT EXISTS idx_sale_legal_documents_sale
+       ON mazadtn.sale_legal_documents(sale_id)`,
+    );
+    await this.run(
+      'idx_sale_legal_documents_status',
+      `CREATE INDEX IF NOT EXISTS idx_sale_legal_documents_status
+       ON mazadtn.sale_legal_documents(status)`,
+    );
+    await this.run(
+      'idx_sale_legal_documents_expires',
+      `CREATE INDEX IF NOT EXISTS idx_sale_legal_documents_expires
+       ON mazadtn.sale_legal_documents(expires_at)`,
+    );
+
+    // Historique documentaire (append-only) — DISTINCT de l'historique juridique général.
+    await this.run(
+      'sale_legal_document_history table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.sale_legal_document_history (
+         id                     UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+         sale_id                UUID        NOT NULL,
+         requirement_id         UUID,
+         sale_legal_document_id UUID,
+         requirement_code       VARCHAR(80),
+         action                 VARCHAR(40) NOT NULL,
+         previous_status        VARCHAR(20),
+         new_status             VARCHAR(20),
+         actor_id               UUID,
+         actor_role             VARCHAR(30),
+         reason                 TEXT,
+         comment                TEXT,
+         created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+       )`,
+    );
+    await this.run(
+      'idx_sale_legal_document_history_sale',
+      `CREATE INDEX IF NOT EXISTS idx_sale_legal_document_history_sale
+       ON mazadtn.sale_legal_document_history(sale_id, created_at DESC)`,
+    );
+
     // ─── PHASE 3A — Versioning sale_versions + lot_versions ────────────────
     // Tables append-only stockant chaque snapshot d'une vente / lot avec
     // hash chain (previous_hash → current_hash) pour traçabilité forte.
@@ -939,6 +1219,621 @@ export class MigrationsService implements OnApplicationBootstrap {
       `CREATE INDEX IF NOT EXISTS idx_legal_signatures_fingerprint
        ON mazadtn.legal_signatures(public_key_fingerprint)`,
     );
+
+    // ─────────────────────────────────────────────────────────────────────────
+    // Sprint Facturation Huissier 2026-06 — tables bailiff_* (idempotent).
+    // Gated en logique par BAILIFF_BILLING_ENABLED ; le schéma est créé
+    // inconditionnellement (vide tant que la facturation est OFF) pour permettre
+    // l'activation par feature-flag sans nouveau déploiement de schéma.
+    // ─────────────────────────────────────────────────────────────────────────
+    await this.run(
+      'bailiff_invoices table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.bailiff_invoices (
+         id                        UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         invoice_number            VARCHAR(40)   NOT NULL UNIQUE,
+         invoice_type              VARCHAR(40)   NOT NULL,
+         status                    VARCHAR(20)   NOT NULL DEFAULT 'DRAFT',
+         sale_id                   UUID,
+         lot_id                    UUID,
+         pv_id                     UUID,
+         bailiff_id                UUID          NOT NULL,
+         bailiff_office_id         UUID,
+         fee_rule_id               UUID,
+         currency                  VARCHAR(10)   NOT NULL DEFAULT 'TND',
+         base_amount               NUMERIC(12,3) NOT NULL DEFAULT 0,
+         fee_percent               NUMERIC(5,2)  NOT NULL DEFAULT 0,
+         subtotal_amount           NUMERIC(12,3) NOT NULL DEFAULT 0,
+         tax_rate                  NUMERIC(5,2)  NOT NULL DEFAULT 0,
+         tax_amount                NUMERIC(12,3) NOT NULL DEFAULT 0,
+         total_amount              NUMERIC(12,3) NOT NULL DEFAULT 0,
+         mazadtn_commission_amount NUMERIC(12,3) NOT NULL DEFAULT 0,
+         bailiff_net_amount        NUMERIC(12,3) NOT NULL DEFAULT 0,
+         idempotency_key           VARCHAR(200),
+         pdf_s3_key                TEXT,
+         pdf_sha256                VARCHAR(64),
+         audit_log_id              UUID,
+         current_hash              VARCHAR(64),
+         previous_hash             VARCHAR(64),
+         metadata                  JSONB,
+         issued_at                 TIMESTAMPTZ,
+         due_at                    TIMESTAMPTZ,
+         paid_at                   TIMESTAMPTZ,
+         cancelled_at              TIMESTAMPTZ,
+         cancellation_reason       TEXT,
+         created_by                UUID,
+         created_at                TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         updated_at                TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         deleted_at                TIMESTAMPTZ
+       )`,
+    );
+    await this.run(
+      'bailiff_invoice_seq sequence',
+      `CREATE SEQUENCE IF NOT EXISTS mazadtn.bailiff_invoice_seq START WITH 1 INCREMENT BY 1`,
+    );
+    await this.run(
+      'uq_bailiff_invoices_idem',
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_bailiff_invoices_idem
+       ON mazadtn.bailiff_invoices(idempotency_key)
+       WHERE idempotency_key IS NOT NULL AND deleted_at IS NULL`,
+    );
+
+    // Compteur de numérotation séquentielle des bordereaux acheteur (série AP-AAAA-NNNNN).
+    // Attribution ATOMIQUE (UPSERT ... RETURNING) DANS la transaction de création du
+    // paiement → ni doublon ni trou (le n° n'est consommé que si le paiement commit).
+    await this.run(
+      'invoice_number_sequences table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.invoice_number_sequences (
+         series       VARCHAR(8)   NOT NULL,
+         year         INTEGER      NOT NULL,
+         last_number  BIGINT       NOT NULL DEFAULT 0,
+         updated_at   TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         PRIMARY KEY (series, year)
+       )`,
+    );
+    await this.run(
+      'idx_bailiff_invoices_bailiff',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_invoices_bailiff ON mazadtn.bailiff_invoices(bailiff_id)`,
+    );
+    await this.run(
+      'idx_bailiff_invoices_office',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_invoices_office ON mazadtn.bailiff_invoices(bailiff_office_id)`,
+    );
+    await this.run(
+      'idx_bailiff_invoices_sale',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_invoices_sale ON mazadtn.bailiff_invoices(sale_id)`,
+    );
+    await this.run(
+      'idx_bailiff_invoices_status',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_invoices_status ON mazadtn.bailiff_invoices(status)`,
+    );
+    await this.run(
+      'idx_bailiff_invoices_type',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_invoices_type ON mazadtn.bailiff_invoices(invoice_type)`,
+    );
+
+    await this.run(
+      'bailiff_payments table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.bailiff_payments (
+         id                UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         invoice_id        UUID          NOT NULL,
+         bailiff_id        UUID          NOT NULL,
+         amount            NUMERIC(12,3) NOT NULL DEFAULT 0,
+         currency          VARCHAR(10)   NOT NULL DEFAULT 'TND',
+         payment_method    VARCHAR(40)   NOT NULL,
+         payment_reference VARCHAR(160),
+         status            VARCHAR(20)   NOT NULL DEFAULT 'RECORDED',
+         recorded_by       UUID,
+         payment_date      TIMESTAMPTZ,
+         metadata          JSONB,
+         created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         deleted_at        TIMESTAMPTZ
+       )`,
+    );
+    await this.run(
+      'idx_bailiff_payments_invoice',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_payments_invoice ON mazadtn.bailiff_payments(invoice_id)`,
+    );
+    await this.run(
+      'idx_bailiff_payments_bailiff',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_payments_bailiff ON mazadtn.bailiff_payments(bailiff_id)`,
+    );
+    await this.run(
+      'idx_bailiff_payments_status',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_payments_status ON mazadtn.bailiff_payments(status)`,
+    );
+
+    await this.run(
+      'bailiff_fee_rules table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.bailiff_fee_rules (
+         id                UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         bailiff_id        UUID,
+         bailiff_office_id UUID,
+         service_type      VARCHAR(40)   NOT NULL,
+         pricing_mode      VARCHAR(30)   NOT NULL DEFAULT 'FIXED',
+         fixed_amount      NUMERIC(12,3),
+         percentage_rate   NUMERIC(5,2),
+         tax_rate          NUMERIC(5,2)  NOT NULL DEFAULT 19,
+         min_amount        NUMERIC(12,3),
+         max_amount        NUMERIC(12,3),
+         is_active         BOOLEAN       NOT NULL DEFAULT true,
+         effective_from    TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         effective_to      TIMESTAMPTZ,
+         created_by        UUID,
+         created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         deleted_at        TIMESTAMPTZ
+       )`,
+    );
+    await this.run(
+      'idx_bailiff_fee_rules_type',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_fee_rules_type ON mazadtn.bailiff_fee_rules(service_type)`,
+    );
+    await this.run(
+      'idx_bailiff_fee_rules_bailiff',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_fee_rules_bailiff ON mazadtn.bailiff_fee_rules(bailiff_id)`,
+    );
+    await this.run(
+      'idx_bailiff_fee_rules_lookup',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_fee_rules_lookup ON mazadtn.bailiff_fee_rules(service_type, bailiff_id, effective_from)`,
+    );
+
+    await this.run(
+      'bailiff_wallets table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.bailiff_wallets (
+         id                UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         bailiff_id        UUID          NOT NULL,
+         bailiff_office_id UUID,
+         currency          VARCHAR(10)   NOT NULL DEFAULT 'TND',
+         available_balance NUMERIC(14,3) NOT NULL DEFAULT 0,
+         pending_balance   NUMERIC(14,3) NOT NULL DEFAULT 0,
+         blocked_balance   NUMERIC(14,3) NOT NULL DEFAULT 0,
+         total_earned      NUMERIC(14,3) NOT NULL DEFAULT 0,
+         total_paid_out    NUMERIC(14,3) NOT NULL DEFAULT 0,
+         created_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         updated_at        TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+       )`,
+    );
+    await this.run(
+      'idx_bailiff_wallets_bailiff',
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_bailiff_wallets_bailiff ON mazadtn.bailiff_wallets(bailiff_id)`,
+    );
+
+    await this.run(
+      'bailiff_wallet_transactions table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.bailiff_wallet_transactions (
+         id               UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         wallet_id        UUID          NOT NULL,
+         bailiff_id       UUID          NOT NULL,
+         invoice_id       UUID,
+         payment_id       UUID,
+         transaction_type VARCHAR(40)   NOT NULL,
+         amount           NUMERIC(12,3) NOT NULL DEFAULT 0,
+         balance_before   NUMERIC(14,3) NOT NULL DEFAULT 0,
+         balance_after    NUMERIC(14,3) NOT NULL DEFAULT 0,
+         description      TEXT,
+         idempotency_key  VARCHAR(200),
+         created_at       TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+       )`,
+    );
+    await this.run(
+      'idx_bailiff_wtx_wallet',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_wtx_wallet ON mazadtn.bailiff_wallet_transactions(wallet_id)`,
+    );
+    await this.run(
+      'idx_bailiff_wtx_bailiff',
+      `CREATE INDEX IF NOT EXISTS idx_bailiff_wtx_bailiff ON mazadtn.bailiff_wallet_transactions(bailiff_id)`,
+    );
+    await this.run(
+      'idx_bailiff_wtx_idem',
+      `CREATE UNIQUE INDEX IF NOT EXISTS idx_bailiff_wtx_idem
+       ON mazadtn.bailiff_wallet_transactions(idempotency_key)
+       WHERE idempotency_key IS NOT NULL`,
+    );
+
+    // ── Sprint A — Moteur de commissions V2 (ADDITIF, gaté côté code) ────────
+    // Tables dédiées (UUID, compatibles lots réels). Aucune suppression,
+    // aucune modification destructive. Inertes tant que COMMISSION_ENGINE_V2_ENABLED=false.
+    await this.run(
+      'commission_snapshots table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.commission_snapshots (
+         id                      UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         sale_id                 UUID,
+         lot_id                  UUID          NOT NULL,
+         category_id             UUID,
+         category_label          VARCHAR(180),
+         pricing_rule_id         INT,
+         pricing_rule_label      VARCHAR(180),
+         buyer_rate              DECIMAL(6,4)  NOT NULL,
+         seller_rate             DECIMAL(6,4)  NOT NULL,
+         buyer_fee_percent       DECIMAL(8,4)  NOT NULL,
+         seller_fee_percent      DECIMAL(8,4)  NOT NULL,
+         buyer_fee_amount        DECIMAL(14,3),
+         seller_fee_amount       DECIMAL(14,3),
+         platform_revenue_amount DECIMAL(14,3),
+         min_fee_buyer           DECIMAL(12,3) NOT NULL DEFAULT 0,
+         max_fee_buyer           DECIMAL(12,3),
+         min_fee_seller          DECIMAL(12,3) NOT NULL DEFAULT 0,
+         max_fee_seller          DECIMAL(12,3),
+         vat_applicable          BOOLEAN       NOT NULL DEFAULT false,
+         is_override             BOOLEAN       NOT NULL DEFAULT false,
+         currency                VARCHAR(8)    NOT NULL DEFAULT 'TND',
+         source                  VARCHAR(40),
+         locked_by               VARCHAR(120),
+         locked_at               TIMESTAMP     NOT NULL DEFAULT now(),
+         created_at              TIMESTAMP     NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'uq_commission_snapshots_lot',
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_commission_snapshots_lot
+         ON mazadtn.commission_snapshots(lot_id)`,
+    );
+    await this.run(
+      'idx_commission_snapshots_sale',
+      `CREATE INDEX IF NOT EXISTS idx_commission_snapshots_sale
+         ON mazadtn.commission_snapshots(sale_id)`,
+    );
+    await this.run(
+      'commission_audit_trail table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.commission_audit_trail (
+         id                SERIAL         PRIMARY KEY,
+         event             VARCHAR(40)    NOT NULL,
+         sale_id           UUID,
+         lot_id            UUID,
+         category_id       UUID,
+         source_rule_id    INT,
+         source_rule_label VARCHAR(180),
+         buyer_rate        DECIMAL(6,4),
+         seller_rate       DECIMAL(6,4),
+         buyer_fee_amount  DECIMAL(14,3),
+         seller_fee_amount DECIMAL(14,3),
+         platform_revenue  DECIMAL(14,3),
+         engine_version    VARCHAR(10)    NOT NULL DEFAULT 'v2',
+         performed_by      VARCHAR(120),
+         note              VARCHAR(300),
+         created_at        TIMESTAMP      NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'idx_commission_audit_sale',
+      `CREATE INDEX IF NOT EXISTS idx_commission_audit_sale
+         ON mazadtn.commission_audit_trail(sale_id)`,
+    );
+    await this.run(
+      'idx_commission_audit_lot',
+      `CREATE INDEX IF NOT EXISTS idx_commission_audit_lot
+         ON mazadtn.commission_audit_trail(lot_id)`,
+    );
+    await this.run(
+      'commission_override_audit table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.commission_override_audit (
+         id                   UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         sale_id              UUID,
+         lot_id               UUID,
+         category_id          UUID,
+         pricing_rule_id      INT,
+         pricing_rule_label   VARCHAR(180),
+         original_buyer_rate  DECIMAL(6,4),
+         original_seller_rate DECIMAL(6,4),
+         override_buyer_rate  DECIMAL(6,4),
+         override_seller_rate DECIMAL(6,4),
+         reason               VARCHAR(500)  NOT NULL,
+         performed_by         VARCHAR(120),
+         performed_by_role    VARCHAR(40),
+         created_at           TIMESTAMP     NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'idx_commission_override_sale',
+      `CREATE INDEX IF NOT EXISTS idx_commission_override_sale
+         ON mazadtn.commission_override_audit(sale_id)`,
+    );
+    await this.run(
+      'idx_commission_override_lot',
+      `CREATE INDEX IF NOT EXISTS idx_commission_override_lot
+         ON mazadtn.commission_override_audit(lot_id)`,
+    );
+    // Sprint A.2 — mapping déterministe catégorie(UUID) → règle (additif)
+    await this.run(
+      'commission_category_mapping table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.commission_category_mapping (
+         id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         category_id     UUID         NOT NULL,
+         pricing_rule_id INT          NOT NULL,
+         created_by      VARCHAR(120),
+         created_at      TIMESTAMP    NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'uq_commission_category_mapping_cat',
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_commission_category_mapping_cat
+         ON mazadtn.commission_category_mapping(category_id)`,
+    );
+
+    // ── Sprint F0 — Financial Settlement Engine (TTC, ADDITIF, gaté côté code) ──
+    await this.run(
+      'sale_financial_terms table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.sale_financial_terms (
+         id                            UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         sale_id                       UUID         NOT NULL,
+         platform_commission_percent   DECIMAL(6,3) NOT NULL DEFAULT 5,
+         bailiff_commission_type       VARCHAR(20)  NOT NULL DEFAULT 'NONE',
+         bailiff_commission_percent    DECIMAL(6,3),
+         bailiff_commission_fixed_ttc  DECIMAL(18,3),
+         vat_rate                      DECIMAL(5,2) NOT NULL DEFAULT 19,
+         locked_at                     TIMESTAMP,
+         created_by                    VARCHAR(120),
+         created_at                    TIMESTAMP    NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'uq_sale_financial_terms_sale',
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_sale_financial_terms_sale
+         ON mazadtn.sale_financial_terms(sale_id)`,
+    );
+    await this.run(
+      'financial_settlements table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.financial_settlements (
+         id                            UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         sale_id                       UUID,
+         lot_id                        UUID          NOT NULL,
+         sale_type                     VARCHAR(20)   NOT NULL,
+         adjudication_price            DECIMAL(18,3) NOT NULL,
+         buyer_paid_amount             DECIMAL(18,3) NOT NULL,
+         platform_commission_percent   DECIMAL(6,3)  NOT NULL,
+         platform_commission_ttc        DECIMAL(18,3) NOT NULL,
+         platform_commission_ht         DECIMAL(18,3) NOT NULL,
+         platform_commission_vat        DECIMAL(18,3) NOT NULL,
+         bailiff_commission_type        VARCHAR(20)   NOT NULL DEFAULT 'NONE',
+         bailiff_commission_percent     DECIMAL(6,3),
+         bailiff_commission_fixed_ttc   DECIMAL(18,3),
+         bailiff_commission_ttc         DECIMAL(18,3) NOT NULL DEFAULT 0,
+         bailiff_commission_ht          DECIMAL(18,3) NOT NULL DEFAULT 0,
+         bailiff_commission_vat         DECIMAL(18,3) NOT NULL DEFAULT 0,
+         seller_net_amount              DECIMAL(18,3) NOT NULL,
+         vat_rate                       DECIMAL(5,2)  NOT NULL DEFAULT 19,
+         currency                       VARCHAR(8)    NOT NULL DEFAULT 'TND',
+         status                         VARCHAR(12)   NOT NULL DEFAULT 'DRAFT',
+         locked_at                      TIMESTAMP,
+         created_by                     VARCHAR(120),
+         created_at                     TIMESTAMP     NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'uq_financial_settlements_lot',
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_financial_settlements_lot
+         ON mazadtn.financial_settlements(lot_id)`,
+    );
+    await this.run(
+      'idx_financial_settlements_sale',
+      `CREATE INDEX IF NOT EXISTS idx_financial_settlements_sale
+         ON mazadtn.financial_settlements(sale_id)`,
+    );
+    await this.run(
+      'financial_settlement_audit table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.financial_settlement_audit (
+         id                       UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         event                    VARCHAR(40)   NOT NULL,
+         sale_id                  UUID,
+         lot_id                   UUID,
+         adjudication_price       DECIMAL(18,3),
+         platform_commission_ttc   DECIMAL(18,3),
+         platform_commission_ht    DECIMAL(18,3),
+         platform_commission_vat   DECIMAL(18,3),
+         bailiff_commission_ttc    DECIMAL(18,3),
+         bailiff_commission_ht     DECIMAL(18,3),
+         bailiff_commission_vat    DECIMAL(18,3),
+         seller_net_amount         DECIMAL(18,3),
+         performed_by             VARCHAR(120),
+         source                   VARCHAR(60),
+         flag_status              VARCHAR(20),
+         note                     VARCHAR(300),
+         created_at               TIMESTAMP     NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'idx_financial_settlement_audit_lot',
+      `CREATE INDEX IF NOT EXISTS idx_financial_settlement_audit_lot
+         ON mazadtn.financial_settlement_audit(lot_id)`,
+    );
+
+    // ── F0.2 — PV adossé au Financial Settlement (additif, idempotent) ────────
+    // Journal d'audit documentaire des PV (append-only) + colonnes de traçabilité
+    // financière sur legal_documents. Aucune donnée historique modifiée.
+    await this.run(
+      'pv_audit_trail table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.pv_audit_trail (
+         id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         document_number    VARCHAR(64),
+         sale_id            UUID,
+         lot_id             UUID,
+         settlement_id      UUID,
+         event              VARCHAR(40)  NOT NULL,
+         pv_hash            CHAR(64),
+         performed_by       VARCHAR(120),
+         performed_by_role  VARCHAR(64),
+         source             VARCHAR(60),
+         note               VARCHAR(300),
+         created_at         TIMESTAMPTZ  NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'idx_pv_audit_trail_sale',
+      `CREATE INDEX IF NOT EXISTS idx_pv_audit_trail_sale
+         ON mazadtn.pv_audit_trail(sale_id)`,
+    );
+    await this.run(
+      'idx_pv_audit_trail_settlement',
+      `CREATE INDEX IF NOT EXISTS idx_pv_audit_trail_settlement
+         ON mazadtn.pv_audit_trail(settlement_id)`,
+    );
+    await this.run(
+      'legal_documents pv_hash + settlement_id columns',
+      `ALTER TABLE mazadtn.legal_documents
+         ADD COLUMN IF NOT EXISTS pv_hash       CHAR(64),
+         ADD COLUMN IF NOT EXISTS settlement_id UUID`,
+    );
+
+    // ── F0.3 — État de règlement vendeur (additif, idempotent) ───────────────
+    await this.run(
+      'seller_settlement_documents table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.seller_settlement_documents (
+         id              UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         sale_id         UUID         NOT NULL,
+         seller_id       UUID,
+         settlement_hash CHAR(64),
+         document_hash   CHAR(64),
+         signature_id    UUID,
+         language        VARCHAR(12)  DEFAULT 'bilingual',
+         document_url    VARCHAR(1024),
+         status          VARCHAR(16)  DEFAULT 'GENERATED',
+         payload         JSONB,
+         generated_at    TIMESTAMPTZ,
+         created_at      TIMESTAMPTZ  NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'idx_seller_settlement_documents_sale',
+      `CREATE INDEX IF NOT EXISTS idx_seller_settlement_documents_sale
+         ON mazadtn.seller_settlement_documents(sale_id)`,
+    );
+    await this.run(
+      'idx_seller_settlement_documents_seller',
+      `CREATE INDEX IF NOT EXISTS idx_seller_settlement_documents_seller
+         ON mazadtn.seller_settlement_documents(seller_id)`,
+    );
+    await this.run(
+      'seller_settlement_audit table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.seller_settlement_audit (
+         id                 UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         document_id        UUID,
+         sale_id            UUID,
+         seller_id          UUID,
+         event              VARCHAR(40)  NOT NULL,
+         document_hash      CHAR(64),
+         performed_by       VARCHAR(120),
+         performed_by_role  VARCHAR(64),
+         source             VARCHAR(60),
+         note               VARCHAR(300),
+         created_at         TIMESTAMPTZ  NOT NULL DEFAULT now()
+       )`,
+    );
+    await this.run(
+      'idx_seller_settlement_audit_sale',
+      `CREATE INDEX IF NOT EXISTS idx_seller_settlement_audit_sale
+         ON mazadtn.seller_settlement_audit(sale_id)`,
+    );
+
+    // ── SPRINT 2 — Security Engine V1 : modèle de données ADDITIF (monitor-only) ──
+    // 9 tables security_* indépendantes (aucune FK dure) + extension additive de
+    // fraud_alerts (risk_score, assigned_role) + seeds idempotents (règles
+    // monitor_only, seuils enforcement OFF, flags OFF sauf security.monitor.enabled).
+    // Aucun guard branché, aucun enforcement, aucun flux métier modifié.
+    for (const stmt of SECURITY_ENGINE_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── P0-7 — Append-only audit triggers (PHASE 3C) ─────────────────────────
+    // Additif & idempotent. Crée la config (mode), le journal des violations,
+    // la fonction trigger et les 4 triggers BEFORE UPDATE OR DELETE.
+    // MODE INITIAL = OFF (seed ON CONFLICT DO NOTHING : un reboot ne réinitialise
+    // jamais un mode déjà positionné). Aucune bascule ici — la bascule
+    // (off→shadow→warning→enforce) est une opération DB délibérée et progressive
+    // (cf. reports/append-only-analysis.md). Jamais OFF→ENFORCE direct.
+    for (const stmt of AUDIT_APPEND_ONLY_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── P0-2 — Migrations VERSIONNÉES (cadre up/down, nouvelles migrations) ───
+    // Les 33 blocs legacy ci-dessus restent inchangés (réécriture = P1).
+    // runVersioned() skippe une migration déjà appliquée (schema_migrations).
+    for (const m of VERSIONED_MIGRATIONS) {
+      await this.runner.runVersioned(m);
+    }
+
+    // ── Sprint G0.2 — Growth Foundations : tables ADDITIVES (outbox + audit) ──
+    // 100 % additif, idempotent, aucune FK dure, aucun flux métier touché.
+    // Tables vides tant que Growth est OFF (aucun wiring métier en G0.2).
+    for (const stmt of GROWTH_FOUNDATIONS_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G0.3 — Growth Engine Core : ~22 tables ADDITIVES (consent, registries,
+    // segmentation, campaigns, tracking, feed, kpi, governance). Idempotent, sans FK dure. ──
+    for (const stmt of GROWTH_ENGINE_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G1.1 — Smart Alerts Engine : 7 tables ADDITIVES (rules, matches,
+    // history, channels, frequency, templates, audit). Idempotent, sans FK dure,
+    // vides tant que `growth.alerts.enabled` = OFF (défaut). SHADOW only. ──
+    for (const stmt of GROWTH_ALERTS_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G1.2A — Interest Graph Engine : 7 tables ADDITIVES (profiles, scores,
+    // events, history, weights, snapshots, audit) + seed des poids configurables.
+    // Idempotent, sans FK dure, vides tant que `growth.interests.enabled` = OFF. SHADOW. ──
+    for (const stmt of GROWTH_INTERESTS_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G1.2B — Recommendation Core : 7 tables ADDITIVES (profiles, scores,
+    // history, cache, audit, weights, snapshots) + seed des poids. Idempotent, sans FK
+    // dure, vides tant que `growth.recommendations.enabled` = OFF. SHADOW. ──
+    for (const stmt of GROWTH_RECOMMENDATIONS_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G1.3 — Recommendation Activation Shadow : 5 tables ADDITIVES (exposures,
+    // decisions, feedback, activation_audit, quality_metrics). Idempotent, sans FK dure,
+    // vides tant que OFF. SHADOW only, aucune PII brute. ──
+    for (const stmt of GROWTH_RECO_ACTIVATION_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G1.4 — SEO Intelligence Engine : 7 tables ADDITIVES (+ weights seedés).
+    // Idempotent, sans FK dure, vides tant que `growth.seoEngine.enabled` = OFF. SHADOW,
+    // NE PUBLIE RIEN, ne touche pas au sitemap live. ──
+    for (const stmt of GROWTH_SEO_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G1.4A — Experimentation & Feature Management : 8 tables ADDITIVES.
+    // Idempotent, sans FK dure, vides tant que `growth.experiments.enabled` = OFF.
+    // Aucune expérimentation active ; décisions auditables. ──
+    for (const stmt of GROWTH_EXPERIMENTS_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint G2.1 — Placement Engine : 5 tables ADDITIVES + seed des placements.
+    // Idempotent, sans FK dure, vides tant que `growth.placements.enabled` = OFF. SHADOW. ──
+    for (const stmt of GROWTH_PLACEMENTS_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Banking Configuration Center — 3 tables ADDITIVES (banking_configurations,
+    // banking_configuration_audits, payment_banking_snapshots). Idempotent, sans FK dure,
+    // AUCUN seed de coordonnées, AUCUNE config active auto. Inerte tant que
+    // BANKING_CONFIG_CENTER_ENABLED / BANKING_WINNER_EMAIL_ENABLED = false. ──
+    for (const stmt of BANKING_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint V2 — Moteur d'audit Workflow (workflow_audit_*) : ADDITIF, idempotent,
+    // aucune FK dure, tables vides tant que WORKFLOW_AUDIT_ENABLED=false. ──
+    for (const stmt of WORKFLOW_AUDIT_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Sprint V4-A — Case management (colonnes findings + actions enrichies + comments) :
+    // ADDITIF (ADD COLUMN IF NOT EXISTS / CREATE TABLE IF NOT EXISTS), idempotent, aucune donnée
+    // métier touchée. Inerte tant que WORKFLOW_AUDIT_CASE_MANAGEMENT_ENABLED=false. ──
+    for (const stmt of WORKFLOW_AUDIT_V4A_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
   }
 }
 // migration-cache-bust-2026052200-5B
+// bailiff-billing-phase3-2026-06

@@ -1,0 +1,38 @@
+version: 0.2
+
+# F1.3 — Support Client (Incrément 1) : typecheck complet (BLOQUANT) + build image
+# + preuve de contenu (module support + migration présents dans dist) + push ECR.
+# Aucun déploiement ici (séparé). 100 % additif — n'altère pas F0.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+
+phases:
+  pre_build:
+    commands:
+      - echo "=== F1.3 pre_build ==="
+      - export ECR="$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO"
+      - export TAG="f1-3-support-$(date +%Y%m%d-%H%M)"
+      - echo "Image cible $ECR $TAG"
+      - aws ecr get-login-password --region "$AWS_REGION" | docker login --username AWS --password-stdin "$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com"
+  build:
+    commands:
+      - echo "=== npm install (meme strategie que le Dockerfile) ==="
+      - npm install --no-audit --no-fund
+      - echo "=== typecheck complet (BLOQUANT) ==="
+      - npx tsc --noEmit -p tsconfig.build.json
+      - echo "=== docker build ==="
+      - docker build -t "$ECR:$TAG" .
+      - echo "=== preuve de contenu image (module support + migration) ==="
+      - docker run --rm --entrypoint sh "$ECR:$TAG" -c 'echo main=$(test -f dist/main.js && echo OK || echo NO); echo support_service=$(find dist -name support.service.js | wc -l); echo support_admin_ctrl=$(find dist -name support-admin.controller.js | wc -l); echo support_requester_ctrl=$(find dist -name support-requester.controller.js | wc -l); echo migration=$(grep -rl "f13-support-tickets" dist | wc -l)'
+  post_build:
+    commands:
+      - echo "=== push ECR ==="
+      - docker push "$ECR:$TAG"
+      - echo "$TAG" > /tmp/f1-3-tag.txt
+      - aws s3 cp /tmp/f1-3-tag.txt "s3://$BUILD_BUCKET/f1-3-tag.txt"
+      - echo "=== DONE tag $TAG ==="
