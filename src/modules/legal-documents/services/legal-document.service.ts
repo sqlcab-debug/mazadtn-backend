@@ -238,6 +238,7 @@ export class LegalDocumentService {
     let pdfGenerated = false;
 
     try {
+      const actorIdentity = await this.loadActorIdentity(dto.generatedBy);
       const pdfInput: PdfDocumentInput = {
         documentNumber,
         documentNumberAr,
@@ -248,7 +249,13 @@ export class LegalDocumentService {
           id: dto.generatedBy,
           role: dto.generatedByRole,
           email: dto.generatedByEmail ?? null,
-          name: await this.loadActorName(dto.generatedBy),
+          name: actorIdentity.name,
+          officeName: actorIdentity.officeName,
+          lawyerCardNumber: actorIdentity.lawyerCardNumber,
+          officeCity: actorIdentity.officeCity,
+          officeGovernorate: actorIdentity.officeGovernorate,
+          officePhone: actorIdentity.officePhone,
+          officeAddress: actorIdentity.officeAddress,
         },
         sale: contextData.sale ?? null,
         legalReview: contextData.legalReview ?? null,
@@ -736,19 +743,56 @@ export class LegalDocumentService {
   }
 
   /** Charge le nom complet d'un utilisateur depuis la DB (best-effort) */
-  private async loadActorName(userId: string | null): Promise<string | null> {
-    if (!userId) return null;
+  /**
+   * Charge l'identité complète de l'intervenant. Pour un huissier, joint
+   * `bailiff_offices` (étude, n° carte professionnelle, ressort territorial) —
+   * mentions attendues sur un procès-verbal d'huissier. Best-effort : toute
+   * absence retombe sur null (le template affiche « — »).
+   */
+  private async loadActorIdentity(userId: string | null): Promise<{
+    name: string | null;
+    officeName: string | null;
+    lawyerCardNumber: string | null;
+    officeCity: string | null;
+    officeGovernorate: string | null;
+    officePhone: string | null;
+    officeAddress: string | null;
+  }> {
+    const empty = {
+      name: null,
+      officeName: null,
+      lawyerCardNumber: null,
+      officeCity: null,
+      officeGovernorate: null,
+      officePhone: null,
+      officeAddress: null,
+    };
+    if (!userId) return empty;
     try {
       const rows = await this.dataSource.query(
-        `SELECT first_name, last_name FROM mazadtn.users WHERE id = $1 LIMIT 1`,
+        `SELECT u.first_name, u.last_name,
+                o.name AS office_name, o.lawyer_card_number,
+                o.city AS office_city, o.governorate AS office_governorate,
+                o.phone AS office_phone, o.address AS office_address
+           FROM mazadtn.users u
+           LEFT JOIN mazadtn.bailiff_offices o ON o.id = u.bailiff_office_id
+          WHERE u.id = $1 LIMIT 1`,
         [userId],
       );
       const r = rows?.[0];
-      if (!r) return null;
-      return [r.first_name, r.last_name].filter(Boolean).join(' ') || null;
+      if (!r) return empty;
+      return {
+        name: [r.first_name, r.last_name].filter(Boolean).join(' ') || null,
+        officeName: r.office_name ?? null,
+        lawyerCardNumber: r.lawyer_card_number ?? null,
+        officeCity: r.office_city ?? null,
+        officeGovernorate: r.office_governorate ?? null,
+        officePhone: r.office_phone ?? null,
+        officeAddress: r.office_address ?? null,
+      };
     } catch (err: any) {
-      this.logger.warn(`[PV] loadActorName err: ${err?.message}`);
-      return null;
+      this.logger.warn(`[PV] loadActorIdentity err: ${err?.message}`);
+      return empty;
     }
   }
 

@@ -43,6 +43,13 @@ export interface PdfDocumentInput {
     role: string;
     email?: string | null;
     name?: string | null;
+    // Identité professionnelle de l'huissier (depuis bailiff_offices)
+    officeName?: string | null;
+    lawyerCardNumber?: string | null;
+    officeCity?: string | null;
+    officeGovernorate?: string | null;
+    officePhone?: string | null;
+    officeAddress?: string | null;
   };
 
   sale?: {
@@ -112,7 +119,7 @@ export interface PdfGenerationResult {
 const ACTION_LABELS_AR: Record<LegalDocumentActionType, string> = {
   sale_publication: 'نشر وتفعيل المزاد',
   bailiff_assignment: 'تعيين العدل المنفذ',
-  legal_resubmit: 'إعادة إرسال القضية للمراجعة',
+  legal_resubmit: 'المصادقة القانونية من قِبَل العدل المنفذ',
   sale_rejection: 'رفض المزاد من قِبَل العدل',
   cancellation_approved: 'قبول طلب الإلغاء',
   cancellation_rejected: 'رفض طلب الإلغاء',
@@ -412,8 +419,31 @@ export class PdfGenerationService implements OnModuleInit {
           '1. ACTION JURIDIQUE',
           [
             ['Action', actionLabel],
-            ['Acteur', input.actor.email || input.actor.id],
-            ['Rôle', input.actor.role],
+            ['Nom', input.actor.name || '—'],
+            ['Rôle', this.roleFr(input.actor.role)],
+            ['Email', input.actor.email || input.actor.id],
+            ...(input.actor.officeName
+              ? ([['Étude', input.actor.officeName]] as [string, string][])
+              : []),
+            ...(input.actor.lawyerCardNumber
+              ? ([['N° carte', input.actor.lawyerCardNumber]] as [string, string][])
+              : []),
+            ...(input.actor.officeCity || input.actor.officeGovernorate
+              ? ([
+                  [
+                    'Ressort',
+                    [input.actor.officeCity, input.actor.officeGovernorate]
+                      .filter(Boolean)
+                      .join(', '),
+                  ],
+                ] as [string, string][])
+              : []),
+            ...(input.actor.officePhone
+              ? ([['Tél. étude', input.actor.officePhone]] as [string, string][])
+              : []),
+            ...(input.actor.officeAddress
+              ? ([['Adresse', input.actor.officeAddress]] as [string, string][])
+              : []),
             ['Date/heure', generatedAtStr],
             ['IP', input.ipAddress || 'N/A'],
           ],
@@ -540,6 +570,31 @@ export class PdfGenerationService implements OnModuleInit {
       .replace(
         /\{\{ACTOR_ROLE_FR\}\}/g,
         this.escape(this.roleFr(input.actor.role)),
+      )
+      // Identité professionnelle huissier (étude, n° carte, ressort)
+      .replace(
+        /\{\{OFFICE_NAME\}\}/g,
+        this.escape(input.actor.officeName || '—'),
+      )
+      .replace(
+        /\{\{LAWYER_CARD_NUMBER\}\}/g,
+        this.escape(input.actor.lawyerCardNumber || '—'),
+      )
+      .replace(
+        /\{\{OFFICE_RESSORT\}\}/g,
+        this.escape(
+          [input.actor.officeCity, input.actor.officeGovernorate]
+            .filter(Boolean)
+            .join(', ') || '—',
+        ),
+      )
+      .replace(
+        /\{\{OFFICE_PHONE\}\}/g,
+        this.escape(input.actor.officePhone || '—'),
+      )
+      .replace(
+        /\{\{OFFICE_ADDRESS\}\}/g,
+        this.escape(input.actor.officeAddress || '—'),
       )
       .replace(/\{\{IP_ADDRESS\}\}/g, this.escape(input.ipAddress || 'N/A'))
       .replace(

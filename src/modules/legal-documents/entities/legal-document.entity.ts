@@ -48,7 +48,7 @@ export const LEGAL_DOCUMENT_ACTION_TYPES: LegalDocumentActionType[] = [
 export const LEGAL_DOCUMENT_ACTION_LABELS: Record<LegalDocumentActionType, string> = {
   sale_publication:       'Publication de Vente aux Enchères',
   bailiff_assignment:     'Assignation d\'Huissier',
-  legal_resubmit:         'Resoumission Juridique',
+  legal_resubmit:         'Validation Juridique par l\'Huissier',
   sale_rejection:         'Rejet Juridique de Vente',
   cancellation_approved:  'Approbation d\'Annulation',
   cancellation_rejected:  'Rejet d\'Annulation',

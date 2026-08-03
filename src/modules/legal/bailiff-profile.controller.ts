@@ -120,6 +120,22 @@ export class BailiffProfileController {
       )
       .catch(() => [{}]);
 
+    // Rémunération huissier (Sprint forfait/commission) — LECTURE SEULE.
+    // Commission (%) applicable aux ventes créées par l'huissier (Flow B).
+    // Le forfait des ventes créées par un vendeur (Flow A) est négocié hors ligne.
+    // Valeur "à définir" tant qu'aucune règle active PERCENTAGE n'est configurée (admin).
+    const feeRuleRows = await this.dataSource
+      .query(
+        `SELECT percentage_rate, pricing_mode
+           FROM mazadtn.bailiff_fee_rules
+          WHERE bailiff_id = $1 AND is_active = true AND deleted_at IS NULL
+            AND pricing_mode IN ('PERCENTAGE','FIXED_PLUS_PERCENTAGE')
+          ORDER BY effective_from DESC NULLS LAST LIMIT 1`,
+        [bailiffUserId],
+      )
+      .catch(() => []);
+    const feeRule = feeRuleRows?.[0] || null;
+
     return {
       user: user
         ? {
@@ -162,6 +178,18 @@ export class BailiffProfileController {
         validatedSalesCount: Number(gmvStats?.[0]?.validated_sales_count || 0),
         soldLotsCount: Number(gmvStats?.[0]?.sold_lots_count || 0),
         gmvTotal: parseFloat(String(gmvStats?.[0]?.gmv_total || '0')),
+      },
+      /** Rémunération huissier — lecture seule (montants à préciser). */
+      remuneration: {
+        // Flow A (vente créée par un vendeur) : forfait négocié hors ligne.
+        forfaitSellerSales: null, // à négocier
+        // Flow B (vente créée par l'huissier) : commission %.
+        commissionRateOwnSales:
+          feeRule?.percentage_rate != null
+            ? parseFloat(String(feeRule.percentage_rate))
+            : null, // à définir
+        commissionPricingMode: feeRule?.pricing_mode ?? null,
+        status: feeRule?.percentage_rate != null ? 'configured' : 'to_be_defined',
       },
     };
   }
