@@ -1,0 +1,2 @@
+# 01 — Decision Domain
+Module src/modules/decision-engine (NEW additif). Répond : quels lots agir, pourquoi, quelle action, quel canal, quel timing, quel budget, quelle confiance, quels risques. Tables growth_decision_snapshot / _recommendation / _alert / _audit. Service DecisionEngineService : collecteurs de signaux (readiness/engagement/funnel/timing/attribution/campaign) → règles → snapshot + recommandations → shadow → proposals (DRAFT). Gated growth.decisionEngine.enabled (OFF), shadow ON par défaut. Aucune action exécutée.

@@ -1,0 +1,2 @@
+# 05 — Adapter Architecture
+`adapters/campaign-adapter.interface.ts` : port `CampaignAdapter` (validateCampaign/buildPayload/dryRun/publish). `DryRunCampaignAdapter` déterministe (validation payload + simulation, `wouldSpendTnd=0`, aucun réseau). Skeletons `Meta/Google/Tiktok/Linkedin` : réutilisent la validation/dry-run, **`publish()` lève toujours `EXTERNAL_EXECUTION_DISABLED`**. Aucun secret/credential requis en Phase 2. Adapters gated (`growth.campaigns.adapters.*.enabled`, OFF). Aucun appel réseau.

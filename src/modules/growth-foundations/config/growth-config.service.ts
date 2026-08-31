@@ -170,6 +170,91 @@ export class GrowthConfigService {
     return this.flag(GROWTH_FLAGS.PLACEMENTS, false);
   }
 
+  // ── Phase 0.5 — Data Foundation (first-party only, aucune destination externe) ──
+  /** Attribution : capture touchpoints UTM/referrer + sessions. OFF ⇒ aucune capture. */
+  isAttributionEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.ATTRIBUTION, false);
+  }
+  /** Identity stitching visiteur↔user. OFF ⇒ aucun lien créé. */
+  isIdentityStitchingEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.IDENTITY_STITCHING, false);
+  }
+  /** Favoris serveur. OFF ⇒ endpoints favoris inertes (renvoient vide / no-op). */
+  isFavoritesEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.FAVORITES, false);
+  }
+
+  // ── Phase 1 — AI Marketing Assistant (OFF par défaut) ──
+  /** Feature IA maître (réutilise growth.ai.enabled). OFF ⇒ endpoints IA désactivés. */
+  isAiEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.AI, false);
+  }
+  /** Appels IA externes réels. OFF ⇒ MockAIProvider seulement (aucun réseau). */
+  isAiExternalCallsEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.AI_EXTERNAL_CALLS, false);
+  }
+  /** Génération de contenu marketing IA. */
+  isAiMarketingContentEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.AI_MARKETING_CONTENT, false);
+  }
+  /** Marketing Readiness Score. */
+  isAiReadinessEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.AI_READINESS, false);
+  }
+
+  // ── Phase 2 — Campaign Manager (OFF par défaut ; dry-run only) ──
+  // (isCampaignsEnabled est déjà défini plus haut — G0.3)
+  isCampaignDryRunEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.CAMPAIGNS_DRY_RUN, false);
+  }
+  /** Exécution externe réelle des campagnes. OFF ⇒ aucune publication possible. */
+  isCampaignExternalExecutionEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.CAMPAIGNS_EXTERNAL_EXECUTION, false);
+  }
+  isCampaignSchedulingEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.CAMPAIGNS_SCHEDULING, false);
+  }
+  isCampaignBudgetGuardEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.CAMPAIGNS_BUDGET_GUARD, true); // budget guard ON par prudence
+  }
+
+  // ── Phase 3 — Decision Engine (OFF/SHADOW par défaut) ──
+  isDecisionEngineEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.DECISION_ENGINE, false);
+  }
+  /** SHADOW par défaut : calcule/persiste mais aucune action admin auto. */
+  isDecisionShadowMode(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.DECISION_SHADOW, true);
+  }
+  isDecisionAlertsEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.DECISION_ALERTS, false);
+  }
+  isDecisionProposalsEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.DECISION_PROPOSALS, false);
+  }
+  /** Exécution automatique — TOUJOURS OFF (aucune décision n'exécute d'action). */
+  isDecisionAutoExecutionEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.DECISION_AUTO_EXECUTION, false);
+  }
+
+  // ── Phase 4 — Optimization / ML Readiness (TOUS OFF par défaut) ──
+  /** Master ML. OFF ⇒ module ML inerte (readiness admin uniquement, aucune inférence). */
+  isMlEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.ML_ENABLED, false);
+  }
+  /** Prédiction ML shadow (jamais décisionnelle). OFF par défaut. */
+  isMlShadowEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.ML_SHADOW, false);
+  }
+  /** Entraînement offline autorisé (jamais en requête HTTP). OFF par défaut. */
+  isMlTrainingEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.ML_TRAINING, false);
+  }
+  /** Inférence ML. OFF par défaut. Ne peut JAMAIS déclencher d'action métier. */
+  isMlInferenceEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.ML_INFERENCE, false);
+  }
+
   // ── Comptes internes de test (G2.3) — whitelist configurable (app_settings) ──
   private testersCache: { at: number; list: string[] } | null = null;
   /** Liste blanche des testeurs internes (userIds/emails), depuis `growth.internalTesters`. */

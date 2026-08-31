@@ -1,0 +1,2 @@
+# 11 — Security & Shadow Mode
+RBAC admin (@Roles ADMIN/SUPER_ADMIN, testé buyer→403). Flags : growth.decisionEngine.enabled (OFF), shadowMode (ON défaut), alerts, proposals, autoExecution (TOUJOURS OFF). SHADOW : calcule/persiste/log/metrics mais aucune action admin auto. Même hors shadow, le moteur ne crée/approuve/planifie/publie/paie JAMAIS ; il ne fait que recommander. Snapshots sans PII (agrégats + IDs internes). autoExecution = fail-closed. Aucun appel externe, aucune dépense.

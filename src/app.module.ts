@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
+import { PresenceInterceptor } from './common/interceptors/presence.interceptor';
+import { MediaUrlInterceptor } from './common/interceptors/media-url.interceptor';
 import { ScheduleModule } from '@nestjs/schedule';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
@@ -32,6 +34,11 @@ import { AddressesModule } from './modules/addresses/addresses.module';
 import { PaymentsModule } from './modules/payments/payments.module';
 import { BankingConfigurationModule } from './modules/banking-configuration/banking-configuration.module';
 import { AnalyticsModule } from './modules/analytics/analytics.module';
+import { FavoritesModule } from './modules/favorites/favorites.module';
+import { MarketingContentModule } from './modules/marketing-content/marketing-content.module';
+import { CampaignManagerModule } from './modules/campaign-manager/campaign-manager.module';
+import { DecisionEngineModule } from './modules/decision-engine/decision-engine.module';
+import { MLReadinessModule } from './modules/ml-readiness/ml-readiness.module';
 import { SitemapModule } from './modules/sitemap/sitemap.module';
 import { PrerenderModule } from './modules/prerender/prerender.module';
 import { SmsModule } from './modules/sms/sms.module';
@@ -124,6 +131,11 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     PaymentsModule,
     BankingConfigurationModule,
     AnalyticsModule,
+    FavoritesModule,
+    MarketingContentModule,
+    CampaignManagerModule,
+    DecisionEngineModule,
+    MLReadinessModule,
     SitemapModule,
     PrerenderModule,
     SmsModule,
@@ -171,6 +183,18 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     {
       provide: APP_GUARD,
       useClass: ProxyThrottlerGuard,
+    },
+    // Présence temps réel : rafraîchit users.last_seen_at sur chaque requête
+    // authentifiée (fire-and-forget, throttlé 30 s) → KPI « Utilisateurs connectés ».
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: PresenceInterceptor,
+    },
+    // Réécrit les URLs S3 héritées → media.mazadtn.com dans les réponses JSON
+    // (masque cloud/région/bucket ; réversible via MEDIA_REWRITE_ENABLED).
+    {
+      provide: APP_INTERCEPTOR,
+      useClass: MediaUrlInterceptor,
     },
     // Migrations auto-exécutées au démarrage (IF NOT EXISTS — idempotentes)
     MigrationsService,

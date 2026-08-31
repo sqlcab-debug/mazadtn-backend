@@ -25,6 +25,11 @@ import { GROWTH_PLACEMENTS_STATEMENTS } from './migrations/growth-placements.ddl
 import { BANKING_STATEMENTS } from './migrations/banking.ddl';
 import { WORKFLOW_AUDIT_STATEMENTS } from './migrations/workflow-audit.ddl';
 import { WORKFLOW_AUDIT_V4A_STATEMENTS } from './migrations/workflow-audit-v4a.ddl';
+import { MARKETING_ATTRIBUTION_STATEMENTS } from './migrations/marketing-attribution.ddl';
+import { MARKETING_AI_STATEMENTS } from './migrations/marketing-ai.ddl';
+import { CAMPAIGN_MANAGER_STATEMENTS } from './migrations/campaign-manager.ddl';
+import { DECISION_ENGINE_STATEMENTS } from './migrations/decision-engine.ddl';
+import { ML_READINESS_STATEMENTS } from './migrations/ml-readiness.ddl';
 
 @Injectable()
 export class MigrationsService implements OnApplicationBootstrap {
@@ -123,6 +128,22 @@ export class MigrationsService implements OnApplicationBootstrap {
            ADD COLUMN IF NOT EXISTS delivery_status VARCHAR(30),
            ADD COLUMN IF NOT EXISTS delivered_at    TIMESTAMPTZ,
            ADD COLUMN IF NOT EXISTS delivered_by    VARCHAR(255);
+       EXCEPTION
+         WHEN undefined_table        THEN NULL;
+         WHEN insufficient_privilege THEN NULL;
+       END
+       $$`,
+    );
+
+    // ── Facture acheteur GROUPÉE : numéro unique partagé par les lots réglés ensemble ──
+    await this.run(
+      'payments buyer_invoice_number column',
+      `DO $$
+       BEGIN
+         ALTER TABLE mazadtn.payments
+           ADD COLUMN IF NOT EXISTS buyer_invoice_number VARCHAR(32);
+         CREATE INDEX IF NOT EXISTS idx_payments_buyer_invoice_number
+           ON mazadtn.payments (buyer_invoice_number);
        EXCEPTION
          WHEN undefined_table        THEN NULL;
          WHEN insufficient_privilege THEN NULL;
@@ -375,6 +396,59 @@ export class MigrationsService implements OnApplicationBootstrap {
       `DO $$
        BEGIN
          ALTER TABLE mazadtn.sales ADD COLUMN created_by UUID;
+       EXCEPTION
+         WHEN duplicate_column      THEN NULL;
+         WHEN undefined_table       THEN NULL;
+         WHEN insufficient_privilege THEN NULL;
+       END
+       $$`,
+    );
+
+    await this.run(
+      'sales.seller_id',
+      `DO $$
+       BEGIN
+         ALTER TABLE mazadtn.sales ADD COLUMN seller_id UUID;
+       EXCEPTION
+         WHEN duplicate_column      THEN NULL;
+         WHEN undefined_table       THEN NULL;
+         WHEN insufficient_privilege THEN NULL;
+       END
+       $$`,
+    );
+
+    await this.run(
+      'lot_views table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.lot_views (
+         lot_id      UUID        NOT NULL,
+         viewer_key  VARCHAR(80) NOT NULL,
+         viewed_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+         PRIMARY KEY (lot_id, viewer_key)
+       )`,
+    );
+
+    // 2026-08-16 — Présence temps réel des UTILISATEURS authentifiés.
+    // last_seen_at rafraîchi par PresenceInterceptor + heartbeat front → alimente
+    // le KPI « Utilisateurs connectés » (compte, pas visiteur anonyme). Additif idempotent.
+    await this.run(
+      'users.last_seen_at',
+      `DO $$ BEGIN
+         ALTER TABLE mazadtn.users ADD COLUMN last_seen_at TIMESTAMPTZ;
+       EXCEPTION WHEN duplicate_column THEN NULL; WHEN undefined_table THEN NULL;
+       END $$`,
+    );
+    await this.run(
+      'idx_users_last_seen_at',
+      `CREATE INDEX IF NOT EXISTS idx_users_last_seen_at
+       ON mazadtn.users(last_seen_at) WHERE last_seen_at IS NOT NULL`,
+    );
+
+    await this.run(
+      'sales.commission_override',
+      `DO $$
+       BEGIN
+         ALTER TABLE mazadtn.sales ADD COLUMN commission_override_enabled BOOLEAN NOT NULL DEFAULT false;
+         ALTER TABLE mazadtn.sales ADD COLUMN commission_override_percent NUMERIC(6,3);
        EXCEPTION
          WHEN duplicate_column      THEN NULL;
          WHEN undefined_table       THEN NULL;
@@ -1290,6 +1364,59 @@ export class MigrationsService implements OnApplicationBootstrap {
          PRIMARY KEY (series, year)
        )`,
     );
+
+    // Factures de commission MazadTN → vendeur (pièce comptable), 1 par vendeur × mois.
+    // Numéro FC-AAAA-NNNNN assigné une seule fois (idempotent) puis figé.
+    await this.run(
+      'commission_invoices table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.commission_invoices (
+         id             UUID          PRIMARY KEY DEFAULT gen_random_uuid(),
+         seller_id      UUID,
+         year           INTEGER       NOT NULL,
+         month          INTEGER       NOT NULL,
+         invoice_number VARCHAR(32)   NOT NULL,
+         ht             NUMERIC(14,3) NOT NULL DEFAULT 0,
+         vat            NUMERIC(14,3) NOT NULL DEFAULT 0,
+         ttc            NUMERIC(14,3) NOT NULL DEFAULT 0,
+         lot_count      INTEGER       NOT NULL DEFAULT 0,
+         issued_at      TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
+         created_at     TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+       )`,
+    );
+    await this.run(
+      'uq_commission_invoices_seller_period',
+      `CREATE UNIQUE INDEX IF NOT EXISTS uq_commission_invoices_seller_period
+         ON mazadtn.commission_invoices(seller_id, year, month)`,
+    );
+
+    // Relance d'activation — suivi par compte (plafond 3, anti-spam 5 j).
+    await this.run(
+      'users activation relance columns',
+      `ALTER TABLE mazadtn.users
+         ADD COLUMN IF NOT EXISTS activation_relance_count   INTEGER     NOT NULL DEFAULT 0,
+         ADD COLUMN IF NOT EXISTS activation_last_relance_at  TIMESTAMPTZ`,
+    );
+
+    // Espace vendeur — Documents : la table mazadtn.seller_documents existe déjà
+    // (module DocumentsController, clé user_id + statut de validation) ; l'espace
+    // vendeur réutilise l'API /documents. Pas de table à créer ici.
+
+    // Espace vendeur — Modèles de lot (gabarits réutilisables).
+    await this.run(
+      'seller_lot_templates table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.seller_lot_templates (
+         id          UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         seller_id   UUID         NOT NULL,
+         name        VARCHAR(255) NOT NULL,
+         payload     JSONB        NOT NULL DEFAULT '{}'::jsonb,
+         created_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         updated_at  TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+       )`,
+    );
+    await this.run(
+      'idx_seller_lot_templates_seller',
+      `CREATE INDEX IF NOT EXISTS idx_seller_lot_templates_seller ON mazadtn.seller_lot_templates(seller_id)`,
+    );
     await this.run(
       'idx_bailiff_invoices_bailiff',
       `CREATE INDEX IF NOT EXISTS idx_bailiff_invoices_bailiff ON mazadtn.bailiff_invoices(bailiff_id)`,
@@ -1831,6 +1958,42 @@ export class MigrationsService implements OnApplicationBootstrap {
     // ADDITIF (ADD COLUMN IF NOT EXISTS / CREATE TABLE IF NOT EXISTS), idempotent, aucune donnée
     // métier touchée. Inerte tant que WORKFLOW_AUDIT_CASE_MANAGEMENT_ENABLED=false. ──
     for (const stmt of WORKFLOW_AUDIT_V4A_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Phase 0.5 — Marketing AI Data Foundation : 4 tables ADDITIVES
+    // (growth_visitor_session, growth_attribution_touch, growth_identity_link, lot_favorites)
+    // + index. Idempotent, sans FK dure, AUCUNE IP brute. Inertes tant que les flags
+    // growth.attribution/identityStitching/favorites sont OFF (défaut). Aucun appel externe. ──
+    for (const stmt of MARKETING_ATTRIBUTION_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Phase 1 — AI Marketing Assistant : 2 tables ADDITIVES (growth_ai_generation,
+    // growth_marketing_content_draft) + index. Idempotent, sans FK dure, AUCUNE PII.
+    // Inertes tant que growth.ai.enabled est OFF. Aucun appel externe. ──
+    for (const stmt of MARKETING_AI_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Phase 2 — Campaign Manager : 7 tables ADDITIVES (plan + lots + creatives +
+    // audience + schedule + execution + audit). Idempotent, sans FK dure, aucune PII.
+    // Inertes tant que growth.campaigns.enabled est OFF. Dry-run only. ──
+    for (const stmt of CAMPAIGN_MANAGER_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+
+    // ── Phase 3 — Decision Engine : 5 tables ADDITIVES (snapshot + recommendation +
+    // alert + audit). Idempotent, sans FK dure, aucune PII. Inertes tant que
+    // growth.decisionEngine.enabled est OFF. Recommandation only, aucune action. ──
+    for (const stmt of DECISION_ENGINE_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+    // ── Phase 4 — ML Readiness : 5 tables ADDITIVES de MÉTADONNÉES (dataset_run + model +
+    // evaluation + shadow_prediction + audit). Idempotent, sans FK dure, aucune PII, aucune
+    // copie de données analytiques. Inertes tant que growth.ml.enabled est OFF. Aucune
+    // prédiction ne déclenche d'action métier (shadow comparatif uniquement). ──
+    for (const stmt of ML_READINESS_STATEMENTS) {
       await this.run(stmt.label, stmt.sql);
     }
   }

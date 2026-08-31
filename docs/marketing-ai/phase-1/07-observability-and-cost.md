@@ -1,0 +1,2 @@
+# 07 — Observability & Cost
+Chaque génération écrit dans `growth_ai_generation` : provider, model, prompt_name/version, status, token_usage (input/output), cost_estimate (0 en mock), latency_ms — base des métriques ai_generation_total/success/failure/latency/tokens/cost. Events Growth émis : ai.generation_requested/completed/failed, ai.draft_approved/rejected (audit, sans PII). Cost guard : variantes ≤3, canaux ≤6, sorties bornées. Aucun log de PII/secret. Dashboard : les données de suivi (count/tokens/cost/success) sont requêtables via listGenerations.

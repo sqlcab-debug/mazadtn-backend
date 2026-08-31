@@ -1,0 +1,2 @@
+# 04 — Priority Score
+priority-score.ts : Promotion Priority Score 0-100, DÉTERMINISTE, DISTINCT du Marketing Readiness (urgence/opportunité, pas qualité). Pondérations centralisées DECISION_WEIGHTS (urgency 25, engagementGap 25, conversionGap 20, readinessLever 15, campaignGap 10, businessValue 5). ENDED → 0. États lot : READY / NEEDS_MARKETING / NEEDS_CONTENT_FIX / TOO_LATE / INSUFFICIENT_DATA. Bornes 0-100 testées, déterministe.

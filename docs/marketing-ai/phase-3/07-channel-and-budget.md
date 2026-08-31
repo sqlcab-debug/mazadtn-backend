@@ -1,0 +1,2 @@
+# 07 — Channel & Budget Recommendation
+channel-recommendation.ts DÉTERMINISTE (catégorie + type vendeur ; pro → LinkedIn en tête). SANS données provider on ne prétend jamais qu'un canal bat un autre → confidence bornée MEDIUM. budget-recommendation.ts DÉTERMINISTE, borné par le Budget Guard Phase 2 (jamais au-dessus du hard cap) ; N/A (null) si confidence UNKNOWN ou échantillon <10 (WAIT_FOR_MORE_DATA, pas de pseudo-optimal). Budget != dépense (n'engage rien).

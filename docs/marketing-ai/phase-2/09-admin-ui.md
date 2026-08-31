@@ -1,0 +1,2 @@
+# 09 — Admin UI
+`CampaignManagerPanel.jsx` (onglet growth `growth-campaign-manager`, wired sidebar + AdminContentPanel) + `src/lib/campaignManager/campaignClient.js` (pur). Création (nom/sale/objectif/lot/draft APPROVED/budget), Approuver, Dry Run. Bandeau **« DRY RUN — RIEN N'EST PUBLIÉ »**. Performance affichée avec **N/A** pour provider (jamais faux zéro). Statuts lisibles (« Approuvé — en attente d'exécution », « Dry-run exécuté (non publié) »). Liste des campagnes. Réutilise le design system Growth (_kit). Aucun bouton de publication réelle actif.

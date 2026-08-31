@@ -1,0 +1,2 @@
+# 02 — Signal Model
+decision.types.ts : Signal { key, value|null, availability(AVAILABLE/UNAVAILABLE), confidence, freshness, source, reason }. DecisionInputs normalisés (readiness, timeToAuctionMs, auctionEnded, lotViews, uniqueVisitors, favorites, registrations, bidders, bids, attributionConfidence, trackingReady, hasApprovedCreative, hasActiveCampaign, sampleSize, analyticsFreshness, category, sellerType). N/A SEMANTICS : UNKNOWN != ZERO (value=null si absent, jamais 0 fictif). Freshness : REALTIME/LT_5MIN/LT_1H/LT_24H/STALE.

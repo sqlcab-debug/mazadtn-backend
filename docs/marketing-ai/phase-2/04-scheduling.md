@@ -1,0 +1,2 @@
+# 04 — Scheduling
+`schedule-engine.ts` ÉVÉNEMENTIEL : phases J-7/J-3/J-1/H-3/H-0.5 (ancrées sur auctionStart) + POST (fin+60min), décalages configurables. Calcul depuis `sales.starts_at/ends_at` (jamais de date absolue codée). **Jamais de planification dans le passé** (skip + raison). Idempotence : clé `planId:phase` (index unique). Réutilise `@nestjs/schedule` (Redis optionnel, non requis). En Phase 2, un déclenchement ne produit qu'un DRY_RUN. Testé (10j → tout planifié ; 2h → J-7/J-3/J-1 skipped, H-0.5 planifié ; ancre absente → skip).

@@ -1,0 +1,2 @@
+# 06 — Dry Run
+`CampaignManagerService.dryRun()` : gated `growth.campaigns.dryRun.enabled` + **assert externalExecution OFF** (sinon Forbidden). Construit le payload provider (creatives APPROVED, budget TND, schedule futur, audience, UTM, destination MazadTN), valide via DryRunCampaignAdapter, persiste une `growth_campaign_plan_execution` (mode DRY_RUN), transitionne DRY_RUN_READY→DRY_RUN_EXECUTED. Sortie : WOULD_CREATE_CAMPAIGN/ADSET/CREATIVE + `wouldSpendTnd=0` + validation. **Aucune publication, aucune dépense.** UI : bandeau « DRY RUN — RIEN N'EST PUBLIÉ ».

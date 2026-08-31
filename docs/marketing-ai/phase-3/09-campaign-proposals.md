@@ -1,0 +1,2 @@
+# 09 — Campaign Proposals
+Une recommandation CREATE_CAMPAIGN peut être convertie par action ADMIN en brouillon via createCampaignDraftFromRecommendation → appelle CampaignManagerService.createPlan + addLots. Résultat : campagne DRAFT uniquement (jamais approve/schedule/publish/spend). Gated growth.decisionEngine.proposals.enabled. Frontière stricte : Decision Engine = recommandation ; Campaign Manager = préparation/exécution (dry-run) ; adapters = exécution externe future. Non fusionnés.

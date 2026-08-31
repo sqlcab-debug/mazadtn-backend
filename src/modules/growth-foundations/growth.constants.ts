@@ -64,6 +64,46 @@ export const GROWTH_FLAGS = {
   RECO_EXPOSURE: 'growth.recommendations.exposure.enabled',
   /** Interrupteur MAÎTRE des appels externes réels. OFF ⇒ ACTIVE interdit, tout en shadow. */
   EXTERNAL_CALLS: 'growth.externalCalls.enabled',
+  // ── Phase 0.5 — Data Foundation — tous OFF par défaut, SHADOW/first-party only ──
+  /** Capture des touchpoints UTM/referrer + sessions visiteur (first-party, aucune destination externe). */
+  ATTRIBUTION: 'growth.attribution.enabled',
+  /** Liaison visiteur anonyme ↔ utilisateur au login/inscription (consent-gated). */
+  IDENTITY_STITCHING: 'growth.identityStitching.enabled',
+  /** Favoris serveur (follow/unfollow de lots). */
+  FAVORITES: 'growth.favorites.enabled',
+  // ── Phase 1 — AI Marketing Assistant — tous OFF par défaut ──
+  /** Appels IA externes réels (LLM). OFF ⇒ MockAIProvider uniquement, aucun réseau. */
+  AI_EXTERNAL_CALLS: 'growth.ai.externalCalls.enabled',
+  /** Génération de contenu marketing IA. */
+  AI_MARKETING_CONTENT: 'growth.ai.marketingContent.enabled',
+  /** Marketing Readiness Score. */
+  AI_READINESS: 'growth.ai.readiness.enabled',
+  // ── Phase 2 — Campaign Manager — tous OFF par défaut (dry-run only) ──
+  CAMPAIGNS_DRY_RUN: 'growth.campaigns.dryRun.enabled',
+  /** Interrupteur d'exécution EXTERNE réelle des campagnes. OFF ⇒ publish() bloqué. */
+  CAMPAIGNS_EXTERNAL_EXECUTION: 'growth.campaigns.externalExecution.enabled',
+  CAMPAIGNS_SCHEDULING: 'growth.campaigns.scheduling.enabled',
+  CAMPAIGNS_BUDGET_GUARD: 'growth.campaigns.budgetGuard.enabled',
+  CAMPAIGNS_ADAPTER_META: 'growth.campaigns.adapters.meta.enabled',
+  CAMPAIGNS_ADAPTER_GOOGLE: 'growth.campaigns.adapters.google.enabled',
+  CAMPAIGNS_ADAPTER_TIKTOK: 'growth.campaigns.adapters.tiktok.enabled',
+  CAMPAIGNS_ADAPTER_LINKEDIN: 'growth.campaigns.adapters.linkedin.enabled',
+  // ── Phase 3 — Decision Engine — OFF/SHADOW par défaut ; autoExecution TOUJOURS OFF ──
+  DECISION_ENGINE: 'growth.decisionEngine.enabled',
+  DECISION_SHADOW: 'growth.decisionEngine.shadowMode',
+  DECISION_ALERTS: 'growth.decisionEngine.alerts.enabled',
+  DECISION_PROPOSALS: 'growth.decisionEngine.proposals.enabled',
+  /** Exécution automatique — INTERDITE. Doit rester OFF. */
+  DECISION_AUTO_EXECUTION: 'growth.decisionEngine.autoExecution.enabled',
+  // ── Phase 4 — Optimization / ML Readiness — TOUS OFF par défaut ──
+  /** Master ML. OFF ⇒ tout le module ML est inerte (audit readiness admin uniquement). */
+  ML_ENABLED: 'growth.ml.enabled',
+  /** Prédiction ML en SHADOW (comparée au Rule Engine, ne décide rien). OFF par défaut. */
+  ML_SHADOW: 'growth.ml.shadow.enabled',
+  /** Entraînement offline autorisé. OFF par défaut (jamais dans une requête HTTP). */
+  ML_TRAINING: 'growth.ml.training.enabled',
+  /** Inférence ML. OFF par défaut. Ne peut JAMAIS déclencher d'action métier. */
+  ML_INFERENCE: 'growth.ml.inference.enabled',
 } as const;
 
 /** Nom des queues BullMQ (préfixées pour isolation). */
@@ -114,6 +154,16 @@ export enum GrowthEventType {
   SELLER_REVIEW_CREATED = 'seller_review.created',
   SUPPORT_TICKET_CREATED = 'support_ticket.created',
   CRM_PROFILE_CREATED = 'crm_profile.created',
+  // ── Phase 0.5 — Data Foundation (signaux first-party, aucune destination externe) ──
+  VISITOR_LANDING = 'visitor.landing',
+  LOT_VIEWED = 'lot.viewed',
+  LOT_FAVORITED = 'lot.favorited',
+  LOT_UNFAVORITED = 'lot.unfavorited',
+  ATTRIBUTION_TOUCH_CAPTURED = 'attribution.touch_captured',
+  IDENTITY_LINKED = 'identity.linked',
+  // Régularisation de la dette (émis en clair auparavant, hors enum — cf. ADR / gap analysis)
+  PAYMENT_DEFAULTED = 'payment.defaulted',
+  BUYER_SUSPENDED = 'buyer.suspended',
   // Événement technique interne (self-test du pipeline, sans effet métier)
   GROWTH_TEST_PING = 'growth.test_ping',
 }

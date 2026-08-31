@@ -1,0 +1,2 @@
+# 08 — Alerting
+alert-logic.ts PURE : répétition (shouldOpenAlert : >=N occurrences dans une fenêtre), hystérésis (shouldResolveAlert : seuil de clear distinct, anti-flapping), dédup (dedupKey type:entity, index unique partiel OPEN/ACKNOWLEDGED). Réutilise growth-alerts conceptuellement. États OPEN/ACKNOWLEDGED/RESOLVED/SUPPRESSED. Une occurrence instantanée ne déclenche pas d'alerte ; une condition persistante = 1 alerte active (pas 500). Testé.

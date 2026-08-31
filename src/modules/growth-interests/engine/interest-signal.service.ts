@@ -52,6 +52,10 @@ export class InterestSignalService {
       case 'user.registered':
       case 'user.email_verified':
       case 'user_alert.matched': return (p.userId as string) ?? msg.userId ?? null;
+      // Phase 0.5 — vues/favoris : porteur = userId de l'événement.
+      case 'lot.viewed':
+      case 'lot.favorited':
+      case 'lot.unfavorited': return (p.userId as string) ?? msg.userId ?? null;
       default: return null;
     }
   }
@@ -65,6 +69,10 @@ export class InterestSignalService {
       case 'user_alert.matched': return 'alerts_triggered';
       case 'user.registered':
       case 'user.email_verified': return 'recency';
+      // Phase 0.5 — signaux d'intention
+      case 'lot.viewed': return 'views';
+      case 'lot.favorited': return 'favorites';
+      case 'lot.unfavorited': return 'unfavorites';
       default: return null;
     }
   }

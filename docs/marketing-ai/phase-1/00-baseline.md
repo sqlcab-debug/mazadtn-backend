@@ -1,0 +1,2 @@
+# Phase 1 — 00 — Baseline
+Branche `feat/pv-huissier-content`. Aucun module ai/marketing préexistant. `growth.ai.enabled` déjà défini (OFF). Growth Engine réutilisé comme socle. Aucun LLM/AIProvider avant Phase 1. Data Foundation (Phase 0.5) validée. Build backend tsc PASS ; infra de test WSL (Postgres conteneur) + Playwright chromium validées en GATE 2B. Contraintes : human-in-the-loop, aucune publication, 0 dépense, flags OFF par défaut, aucune PII vers IA.

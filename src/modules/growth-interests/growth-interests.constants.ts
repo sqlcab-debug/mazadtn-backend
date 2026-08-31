@@ -38,6 +38,10 @@ export const SIGNAL_SOURCES = [
   'payment.created',
   'payment.completed',
   'user_alert.matched',
+  // Phase 0.5 — signaux d'intention (vues + favoris)
+  'lot.viewed',
+  'lot.favorited',
+  'lot.unfavorited',
 ] as const;
 export type SignalSource = (typeof SIGNAL_SOURCES)[number];
 
@@ -50,6 +54,10 @@ export const USER_BEARING_EVENTS = new Set<string>([
   'payment.created',
   'payment.completed',
   'user_alert.matched',
+  // Phase 0.5 — signaux d'intention (vues + favoris)
+  'lot.viewed',
+  'lot.favorited',
+  'lot.unfavorited',
 ]);
 
 /**
@@ -64,6 +72,10 @@ export const DEFAULT_SIGNAL_WEIGHTS: { key: string; weight: number; category: st
   { key: 'signal.user_alert.matched', weight: 4, category: 'signal', description: 'Alerte déclenchée' },
   { key: 'signal.user.registered', weight: 1, category: 'signal', description: 'Inscription (onboarding/récence)' },
   { key: 'signal.user.email_verified', weight: 1, category: 'signal', description: 'Email vérifié (récence)' },
+  // Phase 0.5 — signaux d'intention
+  { key: 'signal.lot.viewed', weight: 2, category: 'signal', description: 'Lot consulté (intention faible)' },
+  { key: 'signal.lot.favorited', weight: 6, category: 'signal', description: 'Lot mis en favori (intention forte)' },
+  { key: 'signal.lot.unfavorited', weight: 1, category: 'signal', description: 'Lot retiré des favoris (désintérêt)' },
   // Paramètres de calcul (également en table, jamais en dur dans le code)
   { key: 'decay.halfLifeDays', weight: 180, category: 'config', description: 'Demi-vie de décroissance (jours)' },
   { key: 'score.saturationK', weight: 50, category: 'config', description: 'Constante de saturation du score 0→100' },

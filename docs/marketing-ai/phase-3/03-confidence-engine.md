@@ -1,0 +1,2 @@
+# 03 — Confidence Engine
+decision-confidence.ts DÉTERMINISTE. Grades HIGH/MEDIUM/LOW/UNKNOWN. Facteurs : disponibilité trafic/inscriptions, tracking prêt, qualité attribution, fraîcheur (bonus/pénalité STALE), taille d'échantillon (protection faible échantillon : <10 → -20 ; aucune donnée → UNKNOWN). UNKNOWN est un état valide. Testé (frais→HIGH, aucune donnée→UNKNOWN, faible échantillon dégrade, stale pénalise).

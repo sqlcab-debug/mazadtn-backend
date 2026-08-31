@@ -12,6 +12,8 @@ import { ProductFeedService } from './product-feed/product-feed.service';
 import { DashboardService } from './dashboard/dashboard.service';
 import { GrowthGovernanceService } from './governance/growth-governance.service';
 import { GrowthWiringService } from './wiring/growth-wiring.service';
+import { AttributionService } from './attribution/attribution.service';
+import { AttributionConversionListener } from './attribution/attribution-conversion.listener';
 import { GrowthUserController } from './growth-user.controller';
 import { GrowthEngineAdminController } from './growth-engine-admin.controller';
 
@@ -36,7 +38,9 @@ import { GrowthEngineAdminController } from './growth-engine-admin.controller';
     DashboardService,
     GrowthGovernanceService,
     GrowthWiringService,
+    AttributionService,
+    AttributionConversionListener,
   ],
-  exports: [ConsentService, GrowthGovernanceService],
+  exports: [ConsentService, GrowthGovernanceService, AttributionService],
 })
 export class GrowthEngineModule {}

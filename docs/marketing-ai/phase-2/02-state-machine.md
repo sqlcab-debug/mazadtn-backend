@@ -1,0 +1,2 @@
+# 02 — State Machine
+`campaign-state-machine.ts` : DRAFT → READY_FOR_REVIEW → APPROVED → SCHEDULED → DRY_RUN_READY → DRY_RUN_EXECUTED ; + PAUSED/CANCELLED/COMPLETED/FAILED. Transitions déterministes (table). Terminaux : COMPLETED, CANCELLED. **Aucun état ne signifie « publié réellement »** (`isPublishedState()` = false). APPROVED exige validation non-BLOCK. Transitions invalides → erreur. Testé (transitions valides/invalides/terminaux).

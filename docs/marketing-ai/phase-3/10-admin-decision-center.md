@@ -1,0 +1,2 @@
+# 10 — Admin Decision Center
+DecisionCenterPanel.jsx (onglet growth growth-decision-center, wired sidebar+content-map) + src/lib/decisionCenter/decisionClient.js (pur). Affiche priorité, phase, funnel, état lot, confiance ; bouton WHY (composants du score + canaux + budget) ; recommandations avec impact attendu (UNKNOWN) + action requise ; bouton "Créer un brouillon de campagne" (DRAFT only) ; dismiss. Aucun bouton Launch/Spend. N/A affiché tel quel. Réutilise le design system Growth.

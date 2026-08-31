@@ -1,0 +1,2 @@
+# 03 — Budget Guard
+`budget-guard.ts` DÉTERMINISTE (aucun LLM). Devise **TND**, représentation en **millimes** (entiers, pas de flottants). Règles : total>0, daily>0, daily≤total, durée>0, dépense estimée (daily×durée)≤total, devise=TND. Plafonds configurables `DEFAULT_BUDGET_CAPS` (maxCampaign 50000 TND, maxDaily 5000, maxDuration 60 j, approvalThreshold 2000 → approbation renforcée/MFA). Gaté `growth.campaigns.budgetGuard.enabled` (ON par prudence). 10 tests (0/négatif/daily>total/devise/hard caps/durée/estimation/seuil/précision décimale).

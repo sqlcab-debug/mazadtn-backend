@@ -1,0 +1,2 @@
+# 06 — Recommendations
+Types : NO_ACTION, IMPROVE_LOT_CONTENT, GENERATE_CREATIVE, CREATE_CAMPAIGN, INCREASE_TRAFFIC, CHANGE_CHANNEL_MIX, SEND_REMINDER, ACCELERATE_TIMING, REVIEW_BUDGET, PAUSE_RECOMMENDED (ne pause rien), TRACKING_FIX, WAIT_FOR_MORE_DATA. Severity INFO/LOW/MEDIUM/HIGH/CRITICAL (CRITICAL rare). Chaque reco : reasonCode, humanReadableReason, supportingSignals, confidence, expectedImpact (UNKNOWN si pas de modèle fiable — jamais inventé), risks, requiredHumanAction, ruleId/version. NO_ACTION est un résultat valide (pas de biais action). Max 3.
