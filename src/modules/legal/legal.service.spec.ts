@@ -414,4 +414,24 @@ describe('LegalService — Phase 2A hardening (QW5 conflit d\'intérêt)', () =>
       expect(activityInsert).toBeDefined();
     });
   });
+
+  // Garde anti-régression (bug 2026-08-04) : une vente supprimée (soft-delete admin)
+  // ne doit JAMAIS apparaître dans les listes huissier (pending / validés / refusés).
+  describe('exclusion des ventes soft-deleted (huissier)', () => {
+    it('listPendingSales (huissier) filtre s.deleted_at IS NULL', async () => {
+      dataSource.query.mockClear();
+      dataSource.query.mockResolvedValueOnce([]);
+      await service.listPendingSales('bailiff-1');
+      const sql = String(dataSource.query.mock.calls[0][0]).replace(/\s+/g, ' ');
+      expect(sql).toContain('s.deleted_at IS NULL');
+    });
+
+    it('listBailiffDecidedReviews filtre s.deleted_at IS NULL', async () => {
+      dataSource.query.mockClear();
+      dataSource.query.mockResolvedValueOnce([]);
+      await service.listBailiffDecidedReviews('bailiff-1');
+      const sql = String(dataSource.query.mock.calls[0][0]).replace(/\s+/g, ' ');
+      expect(sql).toContain('s.deleted_at IS NULL');
+    });
+  });
 });

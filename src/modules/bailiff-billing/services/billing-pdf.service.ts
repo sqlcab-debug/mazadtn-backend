@@ -183,7 +183,15 @@ export class BillingPdfService {
     try {
       // eslint-disable-next-line @typescript-eslint/no-require-imports
       const { S3Client, PutObjectCommand } = require('@aws-sdk/client-s3');
-      const s3 = new S3Client({ region: process.env.AWS_REGION || 'eu-west-3' });
+      // DEV : si S3_ENDPOINT est posé (MinIO), on cible cet endpoint en path-style.
+      // PROD : absent → comportement AWS S3 régional inchangé.
+      const _s3cfg: any = { region: process.env.AWS_REGION || 'eu-west-3' };
+      if (process.env.S3_ENDPOINT) {
+        _s3cfg.endpoint = process.env.S3_ENDPOINT;
+        _s3cfg.forcePathStyle =
+          (process.env.S3_FORCE_PATH_STYLE || 'true').toLowerCase() === 'true';
+      }
+      const s3 = new S3Client(_s3cfg);
       const d = invoice.issued_at ? new Date(invoice.issued_at) : new Date();
       const key = `bailiff-invoices/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${String(d.getUTCDate()).padStart(2, '0')}/${invoice.invoice_number}.pdf`;
       await s3.send(new PutObjectCommand({

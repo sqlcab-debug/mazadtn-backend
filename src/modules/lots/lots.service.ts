@@ -11,6 +11,19 @@ import { Sale } from '../sales/entities/sale.entity';
 import { isLotMutationLocked, isSaleContentFrozen } from '../../common/sale-lock';
 import { LotPhoto } from '../lot-photos/entities/lot-photo.entity';
 import { SellerReviewsService } from '../seller-reviews/seller-reviews.service';
+import { EventEmitter2 } from '@nestjs/event-emitter';
+import { emitGrowth } from '../../common/growth-events';
+import { GrowthEventType } from '../growth-foundations/growth.constants';
+import { supervisorSaleIds } from '../../common/supervisor-scope.util';
+import {
+  ContentTranslationHistoryService,
+  normalizeTranslationValue,
+  TranslationSource,
+  TranslationActor,
+} from '../content-translation/content-translation-history.service';
+
+/** Variantes multilingues max. (texte libre) — garde-fou longueur côté lot. */
+const LOT_TITLE_MAX = 250;
 
 function slugify(value: string): string {
   return String(value || '')
@@ -42,7 +55,79 @@ export class LotsService {
     @InjectDataSource()
     private readonly dataSource: DataSource,
     private readonly sellerReviewsService: SellerReviewsService,
+    // Phase 0.5 — bus Growth neutre (fire-and-forget) pour le signal lot.viewed.
+    private readonly eventEmitter: EventEmitter2,
+    private readonly translationHistory: ContentTranslationHistoryService,
   ) {}
+
+  /** Lit les 4 variantes multilingues d'un lot sous forme de TranslationSource. */
+  private lotTranslations(lot: Partial<Lot>): TranslationSource {
+    return {
+      titleAr: (lot as any).titleAr ?? null,
+      titleEn: (lot as any).titleEn ?? null,
+      descriptionAr: (lot as any).descriptionAr ?? null,
+      descriptionEn: (lot as any).descriptionEn ?? null,
+    };
+  }
+
+  /**
+   * PHASE 8B-2 — mappe les variantes multilingues depuis le payload (facultatives,
+   * normalisées `''`→null) et valide la longueur du titre. N'écrase une variante
+   * que si la clé est fournie (compat payloads anciens). Pour `create`, toutes les
+   * clés sont considérées fournies.
+   */
+  private applyLotTranslations(lot: Lot, data: any, treatAllProvided = false): void {
+    const set = (k: 'titleAr' | 'titleEn' | 'descriptionAr' | 'descriptionEn', max?: number) => {
+      if (!treatAllProvided && data?.[k] === undefined) return;
+      const v = normalizeTranslationValue(data?.[k]);
+      if (max && v && v.length > max) {
+        throw new BadRequestException(
+          `Le champ '${k}' dépasse la longueur maximale (${max} caractères).`,
+        );
+      }
+      (lot as any)[k] = v;
+    };
+    set('titleAr', LOT_TITLE_MAX);
+    set('titleEn', LOT_TITLE_MAX);
+    set('descriptionAr');
+    set('descriptionEn');
+  }
+
+  /**
+   * PHASE 8B-2 — sauvegarde ATOMIQUE d'un lot + historisation des traductions
+   * RÉELLEMENT modifiées. Si une variante a changé, l'écriture de l'entité, de
+   * l'historique et du miroir `activity_logs` se fait dans UNE transaction :
+   * tout échec d'historisation annule la modification. Si aucune traduction n'a
+   * changé, on conserve le `save` simple (zéro changement de comportement).
+   */
+  private async saveLotWithTranslationAudit(
+    lot: Lot,
+    before: TranslationSource,
+    actor?: TranslationActor | null,
+  ): Promise<Lot> {
+    const after = this.lotTranslations(lot);
+    const willHaveId = lot.id;
+    // On diffère le calcul d'entityId (inconnu avant save en création).
+    const baseEntries = this.translationHistory.diffEntries(
+      'lot',
+      willHaveId || '00000000-0000-0000-0000-000000000000',
+      before,
+      after,
+      actor,
+      lot.status,
+    );
+    if (!baseEntries.length) {
+      return this.lotsRepository.save(lot);
+    }
+    return this.dataSource.transaction(async (m) => {
+      const saved = await m.save(lot);
+      await this.translationHistory.recordMany(
+        m,
+        baseEntries.map((e) => ({ ...e, entityId: saved.id })),
+      );
+      return saved;
+    });
+  }
 
   /**
    * Get-or-create d'un profil vendeur pour un utilisateur (huissier Flow B).
@@ -138,29 +223,108 @@ export class LotsService {
     });
   }
 
-  async findActive(): Promise<any[]> {
+  async findActive(soldWindowDays = 90): Promise<any[]> {
     const lots = await this.findAll();
     const VISIBLE = ['active', 'published', 'upcoming'];
     const FINISHED = ['sold', 'unsold', 'closed'];
-    // Sales in these statuses hide ALL their lots from the public site
-    const TERMINATED_SALE = ['closed', 'cancelled'];
     const now = Date.now();
     const H24 = 24 * 60 * 60 * 1000;
 
-    const visibleLots = lots.filter((lot: any) => {
-      // ── Rule 1: hide everything from terminated/cancelled sales ──
-      const saleStatus = String(lot.saleStatus || '').toLowerCase();
-      if (TERMINATED_SALE.includes(saleStatus)) return false;
+    // Exigence métier (2026-08-05) : un lot VENDU reste affiché au catalogue
+    // pendant 3 mois après la fin de la vente, avec son prix adjugé — même si
+    // la vente est passée en statut 'closed'.
+    // 2026-11-04 : la fenêtre est désormais PARAMÉTRABLE (soldWindowDays). Défaut 90j
+    // (catalogue / accueil inchangés) ; la page « Résultat des ventes » appelle avec
+    // 365j (archive 1 an) via findResults()/GET /lots/results.
+    const THREE_MONTHS = Math.max(1, soldWindowDays) * H24;
 
-      // ── Rule 2: show lots from active or upcoming sales ──
+    // Lots de TEST / DÉMO / PILOTE → JAMAIS sur le site public. On exclut les
+    // lots des vendeurs de test (mêmes motifs que /sellers/public) et les lots
+    // au nommage de test (LOT-TEST-*, LOT-PILOTE-*).
+    const testSellerRows = await this.dataSource
+      .query(
+        `SELECT id::text AS id FROM mazadtn.sellers
+          WHERE COALESCE(company_name,'') ~* '(test|demo|pilot|sample|huissier|f0\\.)'`,
+      )
+      .catch(() => []);
+    const testSellerIds = new Set(
+      (testSellerRows || []).map((r: any) => String(r.id)),
+    );
+
+    // Lots SOFT-DELETED : l'entité Lot ne mappe PAS deleted_at → le repo (findAll)
+    // les renvoie quand même et l'objet ne porte pas le champ. On récupère donc les
+    // IDs supprimés en SQL pour les exclure du public (sinon lien mort → 404).
+    const deletedRows = await this.dataSource
+      .query(`SELECT id::text AS id FROM mazadtn.lots WHERE deleted_at IS NOT NULL`)
+      .catch(() => []);
+    const deletedLotIds = new Set(
+      (deletedRows || []).map((r: any) => String(r.id)),
+    );
+    const TEST_LOT_RE = /(lot-test|lot-pilote|pilot-seller|test seller)/i;
+    const isTestLot = (l: any) =>
+      testSellerIds.has(String(l.sellerId)) ||
+      TEST_LOT_RE.test(
+        `${l.title || ''} ${l.lotNumber || ''} ${l.reference || ''} ${l.sellerName || ''}`,
+      );
+
+    // Catégories (id → nom FR + parent) — pour la règle « VÉHICULES INVENDUS visibles ».
+    const VEHICLES_CAT_ID = 'eb1ccac9-c8b7-4196-b96b-1764121b552a'; // parent « Véhicules »
+    const catRows = await this.dataSource
+      .query(`SELECT id::text AS id, name_fr, parent_id::text AS parent_id FROM mazadtn.categories`)
+      .catch(() => []);
+    const catNameById = new Map<string, string>();
+    const catParentById = new Map<string, string>();
+    for (const r of catRows || []) {
+      catNameById.set(String(r.id), String(r.name_fr || ''));
+      catParentById.set(String(r.id), String(r.parent_id || ''));
+    }
+    // Un lot « véhicule » = catégorie « Véhicules » OU l'une de ses sous-catégories
+    // (Motos & Scooters, Voitures particulières, Utilitaires, Remorques, Engins…).
+    // Ciblage par PARENT → robuste au mauvais classement (ex. la moto « XADV 750 »
+    // rangée par erreur en « Voitures particulières »).
+    const isVehicleLot = (l: any) => {
+      const cid = String(l.categoryId || '');
+      return cid === VEHICLES_CAT_ID || catParentById.get(cid) === VEHICLES_CAT_ID;
+    };
+
+    const visibleLots = lots.filter((lot: any) => {
+      // Un lot SOFT-DELETED (deleted_at) ne doit JAMAIS être exposé publiquement :
+      // il resterait cliquable au catalogue/résultats mais /lots/by/:key le refuse
+      // (404 → « Mise à jour en cours »). findAll (repo) ne le filtre pas → on l'exclut ici.
+      if (deletedLotIds.has(String(lot.id))) return false;
+      if (isTestLot(lot)) return false;
+      const saleStatus = String(lot.saleStatus || '').toLowerCase();
       const status = String(lot.status || '').toLowerCase();
-      // Lots actifs / publiés / à venir → toujours visibles
+      const endsAt = lot.endsAt || lot.ends_at;
+      const updatedAt = lot.updatedAt || lot.updated_at;
+      const referenceDate = endsAt || updatedAt;
+
+      // ── Vente ANNULÉE → cacher tous ses lots (toujours) ──
+      if (saleStatus === 'cancelled') return false;
+
+      // ── Lot VENDU → visible 3 mois après la fin, même si la vente est 'closed' ──
+      if (status === 'sold') {
+        if (!referenceDate) return false;
+        return (now - new Date(referenceDate).getTime()) < THREE_MONTHS;
+      }
+
+      // ── Lot VÉHICULE INVENDU → visible 3 mois (exigence 2026-08-11 : les véhicules
+      // invendus — motos, scooters, voitures… — restent visibles aux résultats/à
+      // l'accueil/au catalogue, comme les vendus). Exception à la règle 'closed'.
+      if (status === 'unsold' && isVehicleLot(lot)) {
+        if (!referenceDate) return false;
+        return (now - new Date(referenceDate).getTime()) < THREE_MONTHS;
+      }
+
+      // À partir d'ici : lot NON vendu. Une vente terminée ('closed') cache ses
+      // lots non vendus (comportement d'origine, Règle 1).
+      if (saleStatus === 'closed') return false;
+
+      // ── Lots actifs / publiés / à venir → visibles ──
       if (VISIBLE.includes(status)) return true;
-      // Lots terminés → visibles pendant 24h après la fin d'enchère
+
+      // ── Autres lots terminés (unsold/closed) → visibles 24h après la fin ──
       if (FINISHED.includes(status)) {
-        const endsAt = lot.endsAt || lot.ends_at;
-        const updatedAt = lot.updatedAt || lot.updated_at;
-        const referenceDate = endsAt || updatedAt;
         if (!referenceDate) return false;
         return (now - new Date(referenceDate).getTime()) < H24;
       }
@@ -175,17 +339,55 @@ export class LotsService {
 
     return visibleLots.map((lot: any) => ({
       ...lot,
+      categoryName: catNameById.get(String(lot.categoryId)) || null,
+      isVehicle: isVehicleLot(lot),
       sellerStats: statsMap.get(lot.sellerId) || null,
     }));
+  }
+
+  /**
+   * Page « Résultat des ventes » — mêmes règles que findActive mais les lots VENDUS
+   * (et véhicules invendus) restent visibles 1 AN (365 j) au lieu de 90 j : la page
+   * sert d'archive/historique des ventes. Catalogue & accueil restent à 90 j.
+   * (2026-11-04)
+   */
+  async findResults(): Promise<any[]> {
+    return this.findActive(365);
   }
 
   /** Lots dont les enchères sont terminées (sold / unsold / closed) — admin uniquement */
   async findFinished(): Promise<any[]> {
     const FINISHED = ['sold', 'unsold', 'closed'];
     const all = await this.findAll();
-    const finished = all.filter((lot: any) =>
-      FINISHED.includes(String(lot.status || '').toLowerCase()),
-    );
+
+    // Exclure les VENDEURS/LOTS de TEST (même règle que findActive/catalogue) et les
+    // lots soft-deleted → n'apparaissent pas dans « Enchères terminées » ni dans la
+    // compta (totaux calculés côté front à partir de cette liste). Élargi à display_name.
+    const testSellerRows = await this.dataSource
+      .query(
+        `SELECT id::text AS id FROM mazadtn.sellers
+          WHERE COALESCE(company_name,'') ~* '(test|demo|pilot|sample|huissier|f0\\.)'
+             OR COALESCE(display_name,'') ~* '(test|demo|pilot|sample|huissier|f0\\.)'`,
+      )
+      .catch(() => []);
+    const testSellerIds = new Set((testSellerRows || []).map((r: any) => String(r.id)));
+    const deletedRows = await this.dataSource
+      .query(`SELECT id::text AS id FROM mazadtn.lots WHERE deleted_at IS NOT NULL`)
+      .catch(() => []);
+    const deletedLotIds = new Set((deletedRows || []).map((r: any) => String(r.id)));
+    const TEST_LOT_RE = /(lot-test|lot-pilote|pilot-seller|test seller)/i;
+
+    const finished = all.filter((lot: any) => {
+      if (deletedLotIds.has(String(lot.id))) return false;
+      if (testSellerIds.has(String(lot.sellerId))) return false;
+      if (
+        TEST_LOT_RE.test(
+          `${lot.title || ''} ${lot.lotNumber || ''} ${lot.reference || ''} ${lot.sellerName || ''}`,
+        )
+      )
+        return false;
+      return FINISHED.includes(String(lot.status || '').toLowerCase());
+    });
 
     // Enrichissement vendeur — utilise COALESCE pour gérer les colonnes variables
     const sellerIds = [...new Set(finished.map((l: any) => l.sellerId).filter(Boolean))] as string[];
@@ -214,7 +416,7 @@ export class LotsService {
    * Résout un lot par UUID OU slug (pour les URLs SEO /lot/<slug>).
    * `id::text = $1` évite l'erreur de cast uuid quand $1 est un slug.
    */
-  async findByIdOrSlug(key: string): Promise<any> {
+  async findByIdOrSlug(key: string, viewerKey?: string | null): Promise<any> {
     const k = String(key || '').trim();
     if (!k) throw new NotFoundException('Lot introuvable');
     const rows = await this.dataSource.query(
@@ -225,15 +427,45 @@ export class LotsService {
     );
     const realId = rows[0]?.id;
     if (!realId) throw new NotFoundException('Lot introuvable');
-    // Compteur de vues — incrémenté UNIQUEMENT via l'accès public au détail du lot
-    // (/lots/by/:key). Atomique (SET +1), fire-and-forget, non bloquant : ne casse
-    // jamais l'affichage du lot. L'admin (findAll / findOne) n'incrémente PAS.
-    this.dataSource
-      .query(
-        `UPDATE mazadtn.lots SET view_count = COALESCE(view_count, 0) + 1 WHERE id = $1`,
-        [realId],
-      )
-      .catch(() => undefined);
+    // Compteur de vues DISTINCTES — on ne compte qu'UNE fois par visiteur
+    // (`viewer_key` = utilisateur connecté ou empreinte IP). Dédup atomique via
+    // `lot_views` (ON CONFLICT DO NOTHING) : l'incrément n'a lieu QUE si le visiteur
+    // n'avait pas encore vu ce lot → un simple rafraîchissement n'ajoute plus rien.
+    // Fire-and-forget, non bloquant. L'admin (findAll/findOne) n'incrémente jamais.
+    if (viewerKey) {
+      const vk = String(viewerKey).slice(0, 80);
+      this.dataSource
+        .query(
+          `WITH ins AS (
+             INSERT INTO mazadtn.lot_views (lot_id, viewer_key)
+             VALUES ($1, $2)
+             ON CONFLICT (lot_id, viewer_key) DO NOTHING
+             RETURNING 1
+           ),
+           upd AS (
+             UPDATE mazadtn.lots
+                SET view_count = COALESCE(view_count, 0) + (SELECT COUNT(*) FROM ins)
+              WHERE id = $1 AND (SELECT COUNT(*) FROM ins) > 0
+              RETURNING 1
+           )
+           SELECT (SELECT COUNT(*) FROM ins)::int AS inserted`,
+          [realId, vk],
+        )
+        .then((r: any) => {
+          // Signal Growth lot.viewed UNIQUEMENT pour une vue DISTINCTE d'un
+          // utilisateur connecté (viewer_key = 'u:<uid>'). Dédup = lot_views.
+          const inserted = Number(r?.[0]?.inserted || 0);
+          if (inserted > 0 && vk.startsWith('u:')) {
+            emitGrowth(
+              this.eventEmitter,
+              GrowthEventType.LOT_VIEWED,
+              { lotId: realId },
+              vk.slice(2),
+            );
+          }
+        })
+        .catch(() => undefined);
+    }
     return this.findOne(realId);
   }
 
@@ -284,6 +516,12 @@ export class LotsService {
       ? await this.sellerReviewsService.getSellerStats(lot.sellerId)
       : null;
 
+    // NB : l'e-mail du vendeur n'est PLUS exposé publiquement sur le lot (risque
+    // vie privée / spam sur l'adresse perso). Les questions des internautes passent
+    // par le formulaire Q&R (`POST /lots/:id/question`) qui les route vers le
+    // SUPERVISEUR de la vente. Les coordonnées vendeur restent envoyées à l'acheteur
+    // gagnant dans l'e-mail du code de retrait (post-paiement, via getSellerContact).
+
     return {
       ...lot,
       saleTitle,
@@ -295,6 +533,280 @@ export class LotsService {
       finishedAt: isFinished ? (endsAt || updatedAt || null) : null,
       sellerStats,
     };
+  }
+
+  /**
+   * E-mail(s) du/des SUPERVISEUR(s) rattaché(s) à la vente d'un lot — destinataire des
+   * questions des internautes (`POST /lots/:id/question`). Chemin : lot.seller_id →
+   * supervisor_sellers → users. On ajoute aussi le créateur de la vente s'il est superviseur.
+   * Best-effort : retourne [] si aucun (l'appelant retombe alors sur contact@).
+   */
+  async getSupervisorEmailsForLot(lotId: string): Promise<string[]> {
+    if (!lotId) return [];
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT DISTINCT su.email AS email
+           FROM mazadtn.lots l
+           JOIN mazadtn.supervisor_sellers ss ON ss.seller_id = l.seller_id
+           JOIN mazadtn.users su ON su.id = ss.supervisor_user_id
+          WHERE l.id = $1 AND su.email IS NOT NULL AND TRIM(su.email) <> ''
+          UNION
+         SELECT DISTINCT cu.email AS email
+           FROM mazadtn.lots l
+           JOIN mazadtn.sales s ON s.id = l.sale_id
+           JOIN mazadtn.users cu ON cu.id = s.created_by
+          WHERE l.id = $1 AND LOWER(cu.role) = 'supervisor'
+            AND cu.email IS NOT NULL AND TRIM(cu.email) <> ''`,
+        [lotId],
+      );
+      return (rows || []).map((r: any) => String(r.email)).filter(Boolean);
+    } catch {
+      return [];
+    }
+  }
+
+  /* ─────────────── Q&R lot : journalisation (table lot_questions) ─────────────── */
+
+  // ⚠️ Table `lot_questions` = schéma LEGACY (base44) : les colonnes sont
+  // question_text / answer_text / buyer_name / buyer_email. On les ALIAS vers les
+  // noms attendus par l'API/front (question / answer / asker_name / asker_email).
+  private static readonly LOTQ_SELECT = `
+        id, lot_id, lot_title, lot_reference,
+        question_text AS question,
+        buyer_name    AS asker_name,
+        buyer_email   AS asker_email,
+        recipients, email_sent, status,
+        answer_text   AS answer,
+        answered_by, answered_by_name, answered_at,
+        answer_emailed, created_at, updated_at`;
+
+  /** Persiste une question visiteur. Best-effort (ne casse jamais l'appelant). */
+  async logQuestion(input: {
+    lotId?: string | null;
+    lotTitle?: string | null;
+    lotReference?: string | null;
+    question: string;
+    askerName?: string | null;
+    askerEmail?: string | null;
+    recipients?: string[];
+    emailSent?: boolean;
+  }): Promise<string | null> {
+    try {
+      const rows = await this.dataSource.query(
+        `INSERT INTO mazadtn.lot_questions
+           (lot_id, lot_title, lot_reference, question_text, buyer_name, buyer_email, recipients, email_sent, status)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'open')
+         RETURNING id`,
+        [
+          input.lotId || null,
+          input.lotTitle || null,
+          input.lotReference || null,
+          input.question,
+          input.askerName || null,
+          input.askerEmail || null,
+          (input.recipients || []).join(', ') || null,
+          !!input.emailSent,
+        ],
+      );
+      return rows?.[0]?.id || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Liste des questions (admin). Filtre optionnel par statut. */
+  async listQuestions(status?: string): Promise<any[]> {
+    const st = String(status || '').toLowerCase();
+    const valid = ['open', 'answered', 'closed'].includes(st);
+    const where = valid ? 'WHERE status = $1' : '';
+    const params = valid ? [st] : [];
+    return this.dataSource
+      .query(
+        `SELECT ${LotsService.LOTQ_SELECT}
+           FROM mazadtn.lot_questions
+           ${where}
+          ORDER BY (status = 'open') DESC, created_at DESC
+          LIMIT 500`,
+        params,
+      )
+      .catch(() => []);
+  }
+
+  /**
+   * Questions RÉPONDUES d'un lot, pour affichage PUBLIC sous le lot (zone Q&R).
+   * Aucune donnée personnelle (ni nom ni e-mail du demandeur) : question + réponse.
+   */
+  async listAnsweredQuestionsForLot(lotId: string): Promise<any[]> {
+    if (!lotId) return [];
+    return this.dataSource
+      .query(
+        `SELECT id,
+                question_text AS question,
+                answer_text   AS answer,
+                answered_at,
+                created_at
+           FROM mazadtn.lot_questions
+          WHERE lot_id = $1
+            AND status = 'answered'
+            AND answer_text IS NOT NULL AND TRIM(answer_text) <> ''
+          ORDER BY answered_at DESC NULLS LAST, created_at DESC
+          LIMIT 50`,
+        [lotId],
+      )
+      .catch(() => []);
+  }
+
+  /** Compte des questions ouvertes (badge admin). */
+  async countOpenQuestions(): Promise<number> {
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT COUNT(*)::int AS n FROM mazadtn.lot_questions WHERE status = 'open'`,
+      );
+      return rows?.[0]?.n || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Liste scoping SUPERVISEUR : questions des lots appartenant à ses ventes. */
+  async listQuestionsBySales(status: string | undefined, saleIds: string[]): Promise<any[]> {
+    if (!saleIds || saleIds.length === 0) return [];
+    const st = String(status || '').toLowerCase();
+    const valid = ['open', 'answered', 'closed'].includes(st);
+    const params: any[] = [saleIds];
+    let where = `WHERE lot_id IN (SELECT id FROM mazadtn.lots WHERE sale_id = ANY($1::uuid[]))`;
+    if (valid) { params.push(st); where += ` AND status = $2`; }
+    return this.dataSource
+      .query(
+        `SELECT ${LotsService.LOTQ_SELECT}
+           FROM mazadtn.lot_questions
+           ${where}
+          ORDER BY (status = 'open') DESC, created_at DESC
+          LIMIT 500`,
+        params,
+      )
+      .catch(() => []);
+  }
+
+  async countOpenQuestionsBySales(saleIds: string[]): Promise<number> {
+    if (!saleIds || saleIds.length === 0) return 0;
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT COUNT(*)::int AS n FROM mazadtn.lot_questions
+          WHERE status = 'open'
+            AND lot_id IN (SELECT id FROM mazadtn.lots WHERE sale_id = ANY($1::uuid[]))`,
+        [saleIds],
+      );
+      return rows?.[0]?.n || 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  /**
+   * Liste + compteur selon le rôle : admin → tout ; superviseur → périmètre
+   * (ses ventes uniquement, source unique `supervisorSaleIds`).
+   */
+  async listQuestionsForViewer(user: any, status?: string): Promise<{ items: any[]; openCount: number }> {
+    const role = String(user?.role || '').toLowerCase();
+    const isAdmin = ['admin', 'super_admin', 'superadmin', 'administrator'].includes(role);
+    if (isAdmin) {
+      const [items, openCount] = await Promise.all([
+        this.listQuestions(status),
+        this.countOpenQuestions(),
+      ]);
+      return { items, openCount };
+    }
+    const saleIds = await supervisorSaleIds(this.dataSource, user?.id || user?.sub);
+    if (!saleIds.length) return { items: [], openCount: 0 };
+    const [items, openCount] = await Promise.all([
+      this.listQuestionsBySales(status, saleIds),
+      this.countOpenQuestionsBySales(saleIds),
+    ]);
+    return { items, openCount };
+  }
+
+  async getQuestion(qid: string): Promise<any | null> {
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT ${LotsService.LOTQ_SELECT} FROM mazadtn.lot_questions WHERE id = $1 LIMIT 1`,
+        [qid],
+      );
+      return rows?.[0] || null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** Enregistre la réponse d'un opérateur + passe la question en « answered ». */
+  async answerQuestion(
+    qid: string,
+    input: { answer: string; answeredById?: string | null; answeredByName?: string | null; answerEmailed?: boolean },
+  ): Promise<any | null> {
+    const rows = await this.dataSource.query(
+      `UPDATE mazadtn.lot_questions
+          SET answer_text = $2,
+              answered_by = $3,
+              answered_by_name = $4,
+              answered_at = NOW(),
+              answer_emailed = $5,
+              status = 'answered',
+              updated_at = NOW()
+        WHERE id = $1
+      RETURNING ${LotsService.LOTQ_SELECT}`,
+      [qid, input.answer, input.answeredById || null, input.answeredByName || null, !!input.answerEmailed],
+    );
+    return rows?.[0] || null;
+  }
+
+  /** Change le statut d'une question (open | answered | closed). */
+  async setQuestionStatus(qid: string, status: string): Promise<any | null> {
+    const rows = await this.dataSource.query(
+      `UPDATE mazadtn.lot_questions
+          SET status = $2, updated_at = NOW()
+        WHERE id = $1
+      RETURNING ${LotsService.LOTQ_SELECT}`,
+      [qid, status],
+    );
+    return rows?.[0] || null;
+  }
+
+  /**
+   * Coordonnées d'un vendeur (par sellers.id) : e-mail du compte + téléphone +
+   * adresse postale. Jointure sellers → users (s.user_id). Best-effort : ne casse
+   * jamais l'appelant. Utilisé pour l'affichage lot + l'e-mail de code de retrait.
+   */
+  async getSellerContact(sellerId?: string | null): Promise<{
+    email: string | null;
+    phone: string | null;
+    address: string | null;
+    name: string | null;
+  } | null> {
+    if (!sellerId) return null;
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT u.email AS email,
+                COALESCE(NULLIF(TRIM(u.phone_mobile), ''), NULLIF(TRIM(u.phone), '')) AS phone,
+                COALESCE(NULLIF(TRIM(s.address), ''), NULLIF(TRIM(u.postal_address), '')) AS address,
+                COALESCE(NULLIF(TRIM(s.company_name), ''), NULLIF(TRIM(s.display_name), ''),
+                         NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email) AS name
+           FROM mazadtn.sellers s
+           LEFT JOIN mazadtn.users u ON u.id = s.user_id
+          WHERE s.id = $1
+          LIMIT 1`,
+        [sellerId],
+      );
+      const r = rows?.[0];
+      if (!r) return null;
+      return {
+        email: r.email || null,
+        phone: r.phone || null,
+        address: r.address || null,
+        name: r.name || null,
+      };
+    } catch {
+      return null;
+    }
   }
 
   /**
@@ -410,10 +922,17 @@ export class LotsService {
     lot.categoryId = data?.categoryId ? String(data.categoryId) : null;
     lot.saleId = saleId;
 
-    return this.lotsRepository.save(lot);
+    // PHASE 8B-2 — variantes multilingues facultatives (toutes clés « fournies »
+    // en création) + historisation atomique des valeurs initiales non vides.
+    this.applyLotTranslations(lot, data, true);
+    return this.saveLotWithTranslationAudit(
+      lot,
+      { titleAr: null, titleEn: null, descriptionAr: null, descriptionEn: null },
+      actor,
+    );
   }
 
-  async update(id: string, data: any): Promise<Lot> {
+  async update(id: string, data: any, actor?: any): Promise<Lot> {
     const lot = await this.lotsRepository.findOne({
       where: { id } as any,
     });
@@ -421,6 +940,9 @@ export class LotsService {
     if (!lot) {
       throw new NotFoundException('Lot introuvable');
     }
+
+    // PHASE 8B-2 — état AVANT des variantes (pour l'historisation du diff réel).
+    const translationsBefore = this.lotTranslations(lot);
 
     // Verrou vente→lots : la vente parente prime (révision juridique / publiée).
     await this.assertParentSaleMutable((lot as any).saleId, 'modifier');
@@ -525,10 +1047,13 @@ export class LotsService {
       }
     }
 
-    return this.lotsRepository.save(lot);
+    // PHASE 8B-2 — variantes multilingues (seulement si fournies) + save atomique
+    // avec historisation du diff réel (rollback si l'historisation échoue).
+    this.applyLotTranslations(lot, data, false);
+    return this.saveLotWithTranslationAudit(lot, translationsBefore, actor);
   }
 
-  async duplicate(id: string): Promise<Lot> {
+  async duplicate(id: string, actor?: TranslationActor | null): Promise<Lot> {
     const original = await this.lotsRepository.findOne({ where: { id } as any });
     if (!original) throw new NotFoundException('Lot introuvable');
 
@@ -582,7 +1107,17 @@ export class LotsService {
     copy.categoryId = original.categoryId;
     copy.saleId = saleId;
 
-    return this.lotsRepository.save(copy);
+    // PHASE 8B-2 — recopier les variantes multilingues (présentationnelles) et
+    // historiser les valeurs initiales non vides du nouveau lot (old=null→new).
+    copy.titleAr = original.titleAr ?? null;
+    copy.titleEn = original.titleEn ?? null;
+    copy.descriptionAr = original.descriptionAr ?? null;
+    copy.descriptionEn = original.descriptionEn ?? null;
+    return this.saveLotWithTranslationAudit(
+      copy,
+      { titleAr: null, titleEn: null, descriptionAr: null, descriptionEn: null },
+      actor ?? null, // A3 (8B-3.5) : auteur réel de la duplication (NULL si cron/système)
+    );
   }
 
   async remove(id: string): Promise<{ success: boolean; id: string }> {

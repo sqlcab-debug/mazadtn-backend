@@ -25,16 +25,16 @@ describe('FinancialSettlementService (Sprint F0 — TTC)', () => {
       bailiffCommissionPercent: 10,
     });
     expect(c.buyerPaidAmount).toBe(100000); // aucun supplément acheteur
-    expect(c.platformCommissionTtc).toBe(5000);
-    expect(c.platformCommissionHt).toBeCloseTo(4201.681, 3);
-    expect(c.platformCommissionVat).toBeCloseTo(798.319, 3);
+    expect(c.platformCommissionTtc).toBe(5950); // HT 5000 + TVA 950
+    expect(c.platformCommissionHt).toBeCloseTo(5000, 3);
+    expect(c.platformCommissionVat).toBeCloseTo(950, 3);
     expect(c.bailiffCommissionTtc).toBe(10000);
     expect(c.bailiffCommissionHt).toBeCloseTo(8403.361, 3);
     expect(c.bailiffCommissionVat).toBeCloseTo(1596.639, 3);
-    expect(c.sellerNetAmount).toBe(85000);
+    expect(c.sellerNetAmount).toBe(84050); // 100000 − 5950 − 10000
   });
 
-  it('CAS 2 — vente volontaire : adj 100000, MazadTN 5 %, forfait huissier 500 TTC → net 94500', () => {
+  it('CAS 2 — vente volontaire : adj 100000, MazadTN 5 %, forfait huissier 500 TTC → net 93550', () => {
     const c = FinancialSettlementService.compute({
       adjudicationPrice: 100000,
       platformCommissionPercent: 5,
@@ -42,9 +42,9 @@ describe('FinancialSettlementService (Sprint F0 — TTC)', () => {
       bailiffCommissionFixedTtc: 500,
     });
     expect(c.buyerPaidAmount).toBe(100000);
-    expect(c.platformCommissionTtc).toBe(5000);
+    expect(c.platformCommissionTtc).toBe(5950); // HT 5000 + TVA 950
     expect(c.bailiffCommissionTtc).toBe(500);
-    expect(c.sellerNetAmount).toBe(94500);
+    expect(c.sellerNetAmount).toBe(93550); // 100000 − 5950 − 500
   });
 
   it('CAS 3 — commission MazadTN 0 %', () => {
@@ -69,7 +69,7 @@ describe('FinancialSettlementService (Sprint F0 — TTC)', () => {
     expect(c.bailiffCommissionTtc).toBe(0);
     expect(c.bailiffCommissionHt).toBe(0);
     expect(c.bailiffCommissionVat).toBe(0);
-    expect(c.sellerNetAmount).toBe(95000);
+    expect(c.sellerNetAmount).toBe(94050); // 100000 − 5950 (HT 5000 + TVA 950)
   });
 
   it('CAS 5 — recalcul interdit après LOCKED', async () => {

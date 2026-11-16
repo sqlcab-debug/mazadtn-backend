@@ -24,7 +24,7 @@ export interface CrmAggregates {
   wonLotsCount: number;
   purchasesCount: number; // paiements réglés (status='paid')
   totalSpent: number;
-  latePaymentsCount: number; // paiements 'overdue'
+  latePaymentsCount: number; // impayés = 'overdue' + 'cancelled' pour défaut de paiement
   salesCount: number;
   totalRevenueGenerated: number;
   disputesCount: number;
@@ -87,9 +87,10 @@ export class CrmScoringService {
     const loyaltyScore = clamp(activity * 2, 0, 100);
 
     // ── risk_level ──
+    // Un défaut de paiement (impayé) est un signal fort : dès 1 impayé → risque ÉLEVÉ.
     let riskLevel: CrmRiskLevel;
-    if (agg.disputesCount >= 2 || agg.latePaymentsCount >= 2) riskLevel = CrmRiskLevel.HIGH;
-    else if (agg.latePaymentsCount === 1 || trustScore < 40) riskLevel = CrmRiskLevel.MEDIUM;
+    if (agg.latePaymentsCount >= 1 || agg.disputesCount >= 2) riskLevel = CrmRiskLevel.HIGH;
+    else if (agg.disputesCount === 1 || trustScore < 40) riskLevel = CrmRiskLevel.MEDIUM;
     else riskLevel = CrmRiskLevel.LOW;
 
     // ── customer_status calculé (hors blacklist + hors statut manuel, gérés par le service) ──
@@ -137,7 +138,14 @@ export class CrmScoringService {
         (SELECT COUNT(*) FROM mazadtn.payments WHERE winner_user_id::text = $1::text)                   AS won_lots_count,
         (SELECT COUNT(*) FROM mazadtn.payments WHERE winner_user_id::text = $1::text AND status = 'paid')    AS purchases_count,
         (SELECT COALESCE(SUM(total_amount),0) FROM mazadtn.payments WHERE winner_user_id::text = $1::text AND status = 'paid') AS total_spent,
-        (SELECT COUNT(*) FROM mazadtn.payments WHERE winner_user_id::text = $1::text AND status = 'overdue')  AS late_payments_count
+        -- IMPAYÉS : un défaut de paiement fait passer le paiement en 'cancelled'
+        -- (note « Défaut de paiement … », cf. PaymentsService.processDefaultedPayments),
+        -- il n'existe donc quasi jamais de statut 'overdue' en base. On compte les DEUX :
+        -- 'overdue' (échu non traité) ET 'cancelled' pour défaut de paiement acté.
+        (SELECT COUNT(*) FROM mazadtn.payments
+           WHERE winner_user_id::text = $1::text
+             AND (status = 'overdue'
+                  OR (status = 'cancelled' AND notes ILIKE '%Défaut de paiement%')))  AS late_payments_count
     `);
 
     const seller = await q(`

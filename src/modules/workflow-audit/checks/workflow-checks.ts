@@ -117,6 +117,29 @@ export const WORKFLOW_CHECKS: WorkflowAuditCheck[] = [
     }),
   },
   {
+    code: 'R-A7',
+    build(ctx) {
+      const params: any[] = [];
+      const sql = `
+        SELECT s.id AS entity_id, s.status, s.title
+        FROM mazadtn.sales s
+        WHERE s.deleted_at IS NULL
+          AND s.created_by IS NULL
+          -- Seules les ventes ACTIVES ou EN PRÉPARATION sont concernées (les statuts
+          -- terminaux closed/cancelled/… sont historiques → non signalés).
+          AND LOWER(COALESCE(s.status,'')) IN ('active','preparation')
+          ${saleFilter('s.id', ctx, params)}
+        ORDER BY s.updated_at DESC LIMIT ${ctx.limit}`;
+      return { sql, params };
+    },
+    map: (r) => ({
+      entityId: String(r.entity_id), saleId: String(r.entity_id),
+      currentState: { status: r.status, created_by: null, title: r.title },
+      expectedState: { rule: 'toute vente a un responsable (sales.created_by non nul)' },
+      explanation: `Vente « ${r.title || r.entity_id} »${r.status ? ` (${r.status})` : ''} sans responsable (created_by manquant) — traçabilité incomplète. Assigner un responsable.`,
+    }),
+  },
+  {
     code: 'R-B3',
     build(ctx) {
       const params: any[] = [];

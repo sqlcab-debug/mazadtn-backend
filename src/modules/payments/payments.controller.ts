@@ -61,6 +61,20 @@ export class PaymentsController {
     res.end(buffer);
   }
 
+  /** GET /payments/my-invoice/pdf — facture acheteur GROUPÉE (tous ses lots) en PDF */
+  @UseGuards(JwtAuthGuard)
+  @Get('my-invoice/pdf')
+  async getMyGroupedInvoicePdf(@Request() req: any, @Res() res: Response) {
+    const userId = req.user.id || req.user.sub;
+    const { buffer, filename } = await this.paymentsService.buildBuyerInvoicePdf(userId);
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${filename}"`,
+      'Content-Length': String(buffer.length),
+    });
+    res.end(buffer);
+  }
+
   /** POST /payments/my/:id/process — l'acheteur soumet son paiement */
   @UseGuards(JwtAuthGuard)
   @Throttle({ default: { ttl: 60_000, limit: 5 } })   // M2: max 5 payment attempts/min
@@ -102,6 +116,25 @@ export class PaymentsController {
   @Get('admin/dunning')
   getDunningOverview() {
     return this.paymentsService.getAdminDunningOverview();
+  }
+
+  /** GET /payments/admin/buyer-invoices — impayés regroupés par acheteur (facture groupée) */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @Get('admin/buyer-invoices')
+  getBuyerInvoiceSummaries() {
+    return this.paymentsService.getBuyerInvoiceSummaries();
+  }
+
+  /** PATCH /payments/buyer/:userId/pay — VALIDE en 1 clic tous les lots non réglés d'un acheteur */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @Patch('buyer/:userId/pay')
+  payBuyerInvoice(
+    @Param('userId') userId: string,
+    @Body() body: { paymentMethod?: string; notes?: string },
+  ) {
+    return this.paymentsService.payBuyerInvoice(userId, body);
   }
 
   /** POST /payments/sync */

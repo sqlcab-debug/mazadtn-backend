@@ -28,6 +28,8 @@ import {
   SellerSettlementAudit,
   SellerSettlementAuditEvent,
 } from './entities/seller-settlement-audit.entity';
+import { buildSellerDecompteHtml, type SellerDecompte } from '../../common/seller-decompte.template';
+import { renderHtmlToPdfBuffer } from '../../common/html-to-pdf.util';
 
 export interface SellerSettlementLotLine {
   lotId: string;
@@ -334,5 +336,155 @@ export class SellerSettlementService {
     } catch {
       return [];
     }
+  }
+
+  // ── Décompte de versement vendeur (génération à la demande, scopé vendeur) ──
+
+  /** Résout sellers.id depuis le user_id du JWT (null si aucun profil vendeur). */
+  private async resolveSellerId(userId: string): Promise<string | null> {
+    if (!this.dataSource || !userId) return null;
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT id FROM mazadtn.sellers WHERE user_id = $1 LIMIT 1`,
+        [userId],
+      );
+      return rows?.[0]?.id ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Décompte de versement d'une VENTE pour le vendeur connecté : montant adjugé
+   * − commission MazadTN (HT + TVA) − commission huissier = NET. Scopé aux lots
+   * du vendeur (jointure lots.seller_id). Chiffres COPIÉS des settlements LOCKED
+   * (aucun recalcul). Renvoie null si le vendeur n'a aucun lot réglé dans la vente.
+   */
+  async getSellerDecompte(
+    saleId: string,
+    userId: string,
+    generatedAt: string,
+  ): Promise<SellerDecompte | null> {
+    if (!this.dataSource || !saleId) return null;
+    const sellerId = await this.resolveSellerId(userId);
+    if (!sellerId) return null;
+    const rows = await this.dataSource.query(
+      `SELECT fs.lot_id, l.lot_number, l.title,
+              fs.adjudication_price, fs.platform_commission_ht, fs.platform_commission_vat,
+              fs.platform_commission_ttc, fs.bailiff_commission_ttc, fs.seller_net_amount,
+              fs.vat_rate, fs.currency
+         FROM mazadtn.financial_settlements fs
+         JOIN mazadtn.lots l ON l.id = fs.lot_id
+        WHERE fs.sale_id = $1 AND fs.status = 'LOCKED' AND l.seller_id = $2
+        ORDER BY l.lot_number NULLS LAST, fs.lot_id`,
+      [saleId, sellerId],
+    );
+    if (!rows?.length) return null;
+
+    let saleTitle: string | null = null;
+    let sellerName: string | null = null;
+    try {
+      const s = await this.dataSource.query(
+        `SELECT title FROM mazadtn.sales WHERE id = $1 LIMIT 1`,
+        [saleId],
+      );
+      saleTitle = s?.[0]?.title ?? null;
+      const sn = await this.dataSource.query(
+        `SELECT company_name FROM mazadtn.sellers WHERE id = $1 LIMIT 1`,
+        [sellerId],
+      );
+      sellerName = sn?.[0]?.company_name ?? null;
+    } catch {
+      /* meta best-effort */
+    }
+
+    const lots = rows.map((r: any) => ({
+      lotNumber: r.lot_number ?? null,
+      title: r.title ?? null,
+      adjudicationPrice: num(r.adjudication_price),
+      platformCommissionTtc: num(r.platform_commission_ttc),
+      bailiffCommissionTtc: num(r.bailiff_commission_ttc),
+      sellerNetAmount: num(r.seller_net_amount),
+    }));
+    const totals = rows.reduce(
+      (acc: any, r: any) => ({
+        adjudication: round3(acc.adjudication + num(r.adjudication_price)),
+        platformCommissionHt: round3(acc.platformCommissionHt + num(r.platform_commission_ht)),
+        platformCommissionVat: round3(acc.platformCommissionVat + num(r.platform_commission_vat)),
+        platformCommissionTtc: round3(acc.platformCommissionTtc + num(r.platform_commission_ttc)),
+        bailiffCommissionTtc: round3(acc.bailiffCommissionTtc + num(r.bailiff_commission_ttc)),
+        sellerNetAmount: round3(acc.sellerNetAmount + num(r.seller_net_amount)),
+      }),
+      { adjudication: 0, platformCommissionHt: 0, platformCommissionVat: 0, platformCommissionTtc: 0, bailiffCommissionTtc: 0, sellerNetAmount: 0 },
+    );
+
+    return {
+      saleId,
+      saleTitle,
+      sellerName,
+      currency: rows[0]?.currency || 'TND',
+      vatRate: num(rows[0]?.vat_rate) || 19,
+      generatedAt,
+      lots,
+      totals,
+    };
+  }
+
+  /** PDF du décompte de versement (vente + vendeur connecté). Null si rien à verser. */
+  async buildSellerDecomptePdf(
+    saleId: string,
+    userId: string,
+  ): Promise<{ buffer: Buffer; filename: string } | null> {
+    const d = await this.getSellerDecompte(saleId, userId, new Date().toISOString());
+    if (!d) return null;
+    const html = buildSellerDecompteHtml(d);
+    const buffer = await renderHtmlToPdfBuffer(html);
+    return { buffer, filename: `decompte-vendeur-${saleId.slice(0, 8)}.pdf` };
+  }
+
+  /**
+   * Liste les VENTES du vendeur connecté ayant des règlements LOCKED, avec les
+   * totaux (pour l'onglet « Mes règlements »). Un item = une vente téléchargeable.
+   */
+  async listSellerSales(userId: string): Promise<
+    Array<{
+      saleId: string;
+      saleTitle: string | null;
+      lotCount: number;
+      totalAdjudication: number;
+      totalPlatformTtc: number;
+      totalBailiffTtc: number;
+      totalNet: number;
+    }>
+  > {
+    if (!this.dataSource) return [];
+    const sellerId = await this.resolveSellerId(userId);
+    if (!sellerId) return [];
+    const rows = await this.dataSource.query(
+      `SELECT fs.sale_id,
+              MAX(s.title) AS sale_title,
+              COUNT(*)::int AS lot_count,
+              SUM(fs.adjudication_price) AS total_adjudication,
+              SUM(fs.platform_commission_ttc) AS total_platform_ttc,
+              SUM(fs.bailiff_commission_ttc) AS total_bailiff_ttc,
+              SUM(fs.seller_net_amount) AS total_net,
+              MAX(fs.created_at) AS last_at
+         FROM mazadtn.financial_settlements fs
+         JOIN mazadtn.lots l ON l.id = fs.lot_id
+         LEFT JOIN mazadtn.sales s ON s.id = fs.sale_id
+        WHERE fs.status = 'LOCKED' AND l.seller_id = $1
+        GROUP BY fs.sale_id
+        ORDER BY MAX(fs.created_at) DESC`,
+      [sellerId],
+    );
+    return (rows || []).map((r: any) => ({
+      saleId: r.sale_id,
+      saleTitle: r.sale_title ?? null,
+      lotCount: Number(r.lot_count || 0),
+      totalAdjudication: num(r.total_adjudication),
+      totalPlatformTtc: num(r.total_platform_ttc),
+      totalBailiffTtc: num(r.total_bailiff_ttc),
+      totalNet: num(r.total_net),
+    }));
   }
 }

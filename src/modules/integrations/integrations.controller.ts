@@ -92,7 +92,12 @@ async function validateSsrfSafeUrl(rawUrl: string): Promise<void> {
   //      *.s3.amazonaws.com (sub-domain style)
   //      *.s3-*.amazonaws.com
   const s3Pattern = /^([a-z0-9-]+\.)*s3[.-][a-z0-9-]+\.amazonaws\.com$/i;
-  if (!s3Pattern.test(host)) {
+  // Notre domaine média maison (CloudFront→S3) : mêmes objets que le bucket, mais
+  // sans exposer cloud/région/bucket. Autorisé au même titre que S3.
+  const mediaHost = (process.env.MEDIA_BASE_URL || 'https://media.mazadtn.com')
+    .replace(/^https?:\/\//, '')
+    .toLowerCase();
+  if (host !== mediaHost && !s3Pattern.test(host)) {
     throw new BadRequestException(
       'URL non autorisée — seuls les fichiers stockés sur Amazon S3 sont acceptés',
     );
@@ -135,6 +140,16 @@ export class IntegrationsController {
   ) {
     // SSRF validation — throws BadRequestException on any violation
     await validateSsrfSafeUrl(body?.file_url);
+
+    // CRITIQUE — tesseract.js ne sait PAS lire les PDF. Lui passer un PDF fait
+    // échouer le worker, qui re-lance l'erreur sur process.nextTick → exception
+    // NON rattrapable par le try/catch ci-dessous → CRASH du process backend
+    // (observé le 2026-08-23 : upload carte PDF = backend down). On refuse donc
+    // tout format non-image AVANT d'appeler l'OCR. Réponse gracieuse (pas 500).
+    if (!/\.(jpe?g|png|webp|gif|bmp|tiff?)(\?|$)/i.test(String(body?.file_url || ''))) {
+      this.logger.log(`OCR ignoré (format non-image, ex. PDF) : ${body?.file_url}`);
+      return { status: 'error', error: 'OCR non supporté pour ce format (PDF ou non-image).' };
+    }
 
     try {
       const { file_url } = body;

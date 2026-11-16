@@ -380,7 +380,9 @@ export class LegalService {
       LEFT JOIN mazadtn.sales s ON s.id = r.sale_id
       LEFT JOIN mazadtn.sale_references sr ON sr.sale_id = r.sale_id
       LEFT JOIN mazadtn.users su ON su.id = s.created_by
-      WHERE ${where}
+      -- Exclut les ventes supprimées (soft-delete) : une vente effacée côté admin
+      -- ne doit plus apparaître dans les listes huissier (pending / validés / refusés).
+      WHERE s.deleted_at IS NULL AND (${where})
       ORDER BY r.created_at DESC
       LIMIT 500
       `,
@@ -840,6 +842,35 @@ export class LegalService {
       );
     }
 
+    // Garde-fou : chaque lot doit avoir un PRIX DE DÉPART > 0 avant publication.
+    // (Même contrôle que sales.activate ; inline ici car pas d'injection SalesService.)
+    const noPriceLots = await this.dataSource.query(
+      `SELECT id, title FROM mazadtn.lots
+        WHERE sale_id = $1 AND deleted_at IS NULL
+          AND status NOT IN ('sold','unsold','closed','cancelled','rejected')
+          AND (starting_price IS NULL OR starting_price::numeric <= 0)
+        ORDER BY created_at ASC`,
+      [args.saleId],
+    );
+    if (noPriceLots.length > 0) {
+      const titles = noPriceLots.map((r: any) => r.title || r.id).slice(0, 10).join(', ');
+      throw new BadRequestException({
+        error: 'LOT_STARTING_PRICE_REQUIRED',
+        message: `Publication impossible : ${noPriceLots.length} lot(s) sans prix de départ (> 0) — ${titles}. Renseignez un prix de départ pour chaque lot avant de valider la vente.`,
+      });
+    }
+
+    // Garde-fou titre : refuser un titre finissant par « (Copie) » (duplication non renommée).
+    const [saleTitleRow] = await this.dataSource.query(
+      `SELECT title FROM mazadtn.sales WHERE id = $1`,
+      [args.saleId],
+    );
+    if (/\(\s*copie\s*\)\s*$/i.test(String(saleTitleRow?.title || ''))) {
+      throw new BadRequestException(
+        'Le titre de la vente se termine par « (Copie) ». Renommez la vente (retirez « (Copie) ») avant de la publier.',
+      );
+    }
+
     const fromStatus = review.status;
     review.status = 'published';
     review.publishedAt = new Date();
@@ -869,6 +900,25 @@ export class LegalService {
          END,
          updated_at = NOW()
        WHERE id = $1`,
+      [args.saleId],
+    );
+
+    // FIX 2026-08-14 : CASCADER le statut + dates sur les LOTS (comme sales.activate()
+    // et le cron d'auto-activation). Sans cette cascade, la publication via le workflow
+    // juridique (legal_supervisor_publish) rendait la VENTE active/upcoming mais laissait
+    // ses lots en 'preparation' → invisibles (findActive ne montre que active/published/
+    // upcoming) et non enchérissables. On aligne chaque lot non terminal sur la vente.
+    await this.dataSource.query(
+      `UPDATE mazadtn.lots l
+          SET status = s.status,
+              starts_at = s.starts_at,
+              ends_at = s.ends_at,
+              updated_at = NOW()
+         FROM mazadtn.sales s
+        WHERE l.sale_id = s.id
+          AND s.id = $1
+          AND l.deleted_at IS NULL
+          AND l.status NOT IN ('sold', 'unsold', 'closed', 'cancelled', 'rejected')`,
       [args.saleId],
     );
 
@@ -1220,7 +1270,9 @@ export class LegalService {
         TRIM(CONCAT(COALESCE(first_name, ''), ' ', COALESCE(last_name, ''))) AS "fullName",
         role,
         bailiff_office_id AS "bailiffOfficeId",
-        created_at       AS "createdAt"
+        created_at       AS "createdAt",
+        last_login_at    AS "lastLoginAt",
+        last_seen_at     AS "lastSeenAt"
       FROM mazadtn.users
       WHERE LOWER(role) IN (${BAILIFF_ROLES_SQL_IN})
       ORDER BY last_name ASC, first_name ASC

@@ -1,0 +1,338 @@
+{
+  "taskDefinition": {
+    "taskDefinitionArn": "arn:aws:ecs:eu-west-3:814383264208:task-definition/mazadtn-prod-backend:431",
+    "containerDefinitions": [
+      {
+        "name": "backend",
+        "image": "814383264208.dkr.ecr.eu-west-3.amazonaws.com/mazadtn/prod/backend:dunning-20260727-163652",
+        "cpu": 0,
+        "portMappings": [
+          {
+            "containerPort": 3000,
+            "hostPort": 3000,
+            "protocol": "tcp"
+          }
+        ],
+        "essential": true,
+        "command": [
+          "sh",
+          "-c",
+          "echo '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' | base64 -d | gunzip > /app/dist/modules/legal-documents/legal-documents.controller.js && echo 'H4sIAAAAAAACCqVX23LbNhB991ds1U5ETmUqafvQsaukiq0mmlqSq0tnWo+HgcmljIQCGACU7Caa6Uf0A/qa78if9Eu6ACnrRufS6sES9obdswcLuJZrBG0Uj0zt+GDOFIRhjJFUzCC0wDPXXMODB2C/g7XKh7dvIclFZLgU4JViqXQDDFNTNA14hbcNiFFHPrw5APrY4BHFJH0+Q2F0kKKYmusGKJJG8AN8C09KdzhyrtBqtUDkaUqKYg2Dq5cYmYBsBgtxrmSGytyekk7xjBLwNrb3yyiUxrHLgCdU0G2GMoEhJinFcRvUpItZc3VuqYM1FNZuVXDNdynvGn0EhiIHTAnwRCrwLB6cwqy9SkDgEB4dk+pxCx7S9+Gh7zKPt2wv+GWRhbdCLvaUrTiCx+VyKwWn25L5romqSEuhyZUonQkHZf+UWMeYcIErrHfDNmyI5Yo7MzQsZoZVcGel2uHOqwbMVxT5/Aat99ttUFHQrl2x3V3CvYR1BHUjQsvIZzlTcfjo+KC6cLzJpDLU21oYou7JOE+x1oA3xOw0xyMwKkdYUvDSMKiITrjMJY+psQeRFNpAJGczKcJHpFD4OucKvdqPArV5qZuFruavbGcJCzWqOY9w2yEImqVcN8koKBdrz+HgrDMKh51fJt1ht/8s7P3UJn+BCxih8S4c+PUrxlOeJPVGsbzOudYc1WrNcoctbkjiGRerhc4JpXBftCVxC07zxnKYhJeUYUrHvRqpyu7YWZEyrSt9ChoRBKMCgYLcqZxOUZUFrwAPzpzUq9wkEGyG5Yl1CCoqnqbLOvKKsvbjCL5W0Ua7GSzdX6ZvRQQRE21Ccm4nBsU2eGM2gxUNo9baQgt1oBfcRNdj+dyYzPPt8BtS64kkXpnj2pHmuSqo8SSwv9d6e7i+sCL/TrRx8i15d2MpmdpiRnQ9iKlnXQMnovNbr/uBkWdygeqEadzMw+1TQbjgmmnP+vufkIANkilJhNYBinlA/uHT387bo1E4mpx3hmH7tNftu1Nft551mg1bUb0ieavfZKYbeduaQuFv9uCuqQVzggVTwnthD83VbWa5x2wD37+DTOYKNuLDV28cTDq/sju53zxewj9//gVkr3jC8Q+4pxgUQCXH8MWLDTTvRWj5KViddnqDsH1yMpj0x6MNtD5e7AVFuYSnRbk2TFGrrah1T5EWV9LZryXgjKbJytItHG36zXa9gOPeLC22yWdCsOZ+1w6OivQqzkE33odBycX2lLBHrnMTYWZnn7dtbj/aMJPrExnTBbDlNHKKYNJvT8bPB8Pu753Txp43KiXVEdS7/V/bZ93TcDz4udOv79vNqLdsitYypilFNGKC6jU0sDXNEWrMjInXuRXGTGggghv5CkWwE2vZ+GiS/v34ct0R7CpFCzFbMG52J1/AtRunzsgrMd5B/i7Ip3KwXTwUrlL5On//Dvd42N2lXskuEORVHlTc5dP/7PR333x/fzMtszt9moBnvU5/XA7BzukH23qChl6ZrCjV3ev05IBckCw310XLI+a07/+mZ2B+AwlZU+c1eLbY8WB87gdQh6/3dnE3r7tyaPakzGHjWDKXRqGdOQmdTgervXC4yKkDFdmWz414SCgfOcgrMBAkT+1NOlEp1dVkGae3SZQrbm7t24QWJs/2aUmIVjJv7+Av7dvtwy+sCul/cPnAA2T9j1D5dvIebhysrrCvR8tx3/OLQtevX69G/wzwqTjKmGIz+5rV9Ia82Hra2RzLE3XpH1w2qvIgsJrNL0FT1yLssSyjK3oyPGtRoENc2wZTaxy8pFPKsn8BkGE/pO0NAAA=' | base64 -d | gunzip > /app/dist/modules/security/guards/mfa-enforcement.guard.js && mkdir -p /app/dist/modules/legal-documents/templates && echo 'H4sIAAAAAAACCu1c23Lbxhm+z1Ns0cnE6hg86SxLnDASHTOVKIWi1OZKsySWJGIQYABQtKPxTO3aieubTju96k2btqksNU6sOGnrXFYvQd72BdpH6P8vTgsQoCiJspuZWJZEYhe7338+LKjlH61trlY/2CqSlt3W8m8s4y+iUb25IlFTIopqrkiabUo4xKiSf4OQ5TazKam3qGkxe0Xaqd6UF6RgQKdttiLtq6zXMUxbInVDt5kOE3uqYrdWFLav1pnM31wnqq7aKtVkq041tpJNZZyFbNXWWH7wqP+s//f+CYEXL/uHgyeDT/pHpH8yeDB4NHhCZLJlGvXTp5a8y8wa1Ui52z49MtWPumw57ayAa1n2XecVIfzH2w0AJDdonZEDfoEQ90pb1e4ukbfKhm0UTFpT62/dcCdYZn2JaAaAvMaHSZlat1vEnTV13Z3G/wnT+KyzJpFtqltnLoWTvDk3RNg9pjZb9hLRDbNNNWfo3tUQSt4xNGUsauXRM0WSz1g0oNtdM5b4Ggydm/R1aqt6MuW482hc8aNr7EO62x1x+7paYybsbegjJt00GXNGJyntMUgeQx4jpCsQP2KhCAfImJINbPgn5IC0qdlU9SWSuUE6VFFUvclf14w7sqV+zN/WDFNhpgyXbni3c/924OwB09gSyWY6tj9cM5S7Z/LvOgkJ+TpoMviw68RC3ljMVBseKXVDM8wl8uMszdIc867WaP120zS6ugJDDf5vmMSUaWs+EnDDrI78WiJw2VvHZndsmWpqEy8ju26cZebXSYz78i6KfgiICehwYaUgDsQhgstxiDTWGAHI52Rga4l8DLGlQ5uBhvMoskRy2Uy77e3VVnW55WpPbnE+GPC1JDvbbpPsgnCLp0qEdm3Dn29YqstzpgHcfRas1GRyzWT0tkwbNgMJU61H71rjCpgTsaRRy5brLVVTfHpiFvYBhbiAsRg1mwYS8Wie6dyJw6GpOqOm3DSpokI4vraYUVjzuqeaJPMmvM7Vp9k8JbP8TT0zvZirgXlk3pwKMwoMyraNNjAy5+3lEebi0oymIZtGT1AXq6NREH5DYz48riiyarO2tUTqAIr5ivRh17LVxl3ZTR6WiNUBzybXmN1jTE+Ck0mAYzQaah3TjBpVBO3xQak6ckeugXu6HSvDsP16Vu2LVdCt6c4dAQfxXBByvWvx4ZBNOC5ooeNbisZsYIOM5Dq6GrnhHFadZEGKUZf1brvG9UfXWaBCYb2dbcw3ahE60Ki5ihHL0FTF05IhNiwgG3IBds/CkDXgpUdpxXiiT9QdT/RDVKJDHSJYpEo3dBYVm29ScfTGbKXRGtPCAWRIxJ76zM3NxYa8uUwmSRsyqdnx9cFzsaO9qoh+n2pdFoc+m+3YsVjnA6zxsS4MctXomirwv8x6kShKNgzdgGtt+MUFnuD6ZZ7Y+xjFgBP2IL7G5VDjUCGHXbC7WCsbS/PsRWnmzsRzx9nUbPLGudiNM8O6EjazJHVx/aFtdIQw4O3Lt5QVdV9V2HDUyJ0ratgmiKxDTbgUhJBpHjbcN/P4Rpg2FZULeggx2rqhfCHzZozkLSfX8FHHuROPTnduRFFCro3RRqYx7LRmI75bkMli6sLaEIkAQ07RD1+ZyB1+WAu8j5JRFhqj6E0JCcGEs8BEHU1IQ8Mxh9pUtmlNG8rdML+IEA581GjHgm28V+EJIZawBfyKuLRgN1tMrgQ5L8aLOaBqn5m2CtWKR1lbVRSNnS0i0KxMVEQiHlPM+wR0kRWDYBSzSComzMS4A08fZ2dnI1Y2vfBmfK5K8Ss+CIo8ZyOwhYNIvE24MOZyPowe7OVkvlC28QQYr4zUJF4hRVgxsZIopPhhRsTkCU4CMR6HHNhhLl0FbG9njKgJPuEc4Zj8SG1jP4/qdnwCGzMhXCPGTIiWi0NTwjUPtVpYy8f7dDS73HRU9Slcppn49DQ5S59JSrLOnb+EuDQfeJegeZGo/1TTYhOK3I0LlOB+QYQ8DJuMn45mFjL1zOgYF5LHR5CYRuJybELfpJCOZOc68XUfzpQtm5r2cJ2eiU9KYt3UmUHhI5OXFFQVCwBn95ap6reXoolE6Aa13YxGrkUBniecxSGl4hHfwzUyMxC0zuejUJIKsFDGIRKA+DirFJMWT8wzMzMJeerc0D5dU4tx5LO5+bkrNo+R1pAU7i5gDw6lPQp1A1jk7SBV8Fs/tAai69o+Xp5bzwYpi+P5hQs8520YJsRw/lKDxa/JvKWCP6eIadj80swspNJTMXyYyySkmotDod1s1ui13Nx1gt8z8J1JZWamggaWihWRzPYhAbfCgatrYV3JNOBYeKDXAsPkFSfDgZ5JO97Qx7KqK6hsmZiKxi3XY1gY7Z75y2RjZKG2210eJuUeNXVwAwnNiUZjgWVHeIAG+LKZzNldGN/ZzCUn/yE7EuuXoUxrns5mhOp9pH0NUfqqcvdQLXOuzvJwNd4wDFtwp8l2E7QMg7armzUJjVgv1fQvecxy9plQ9eq6Yb/HmdTenIuW0C4KjTWpNkYLIr6wOKt6TOiozQxXuiKcV1b4ZUfrTgSb1a2dj1HzwxFrYWEhrsGRGy9JG9FQervNFJWSDkT/wG+5BwzJPX73vC2ui5/Uv3dvcfd+O3SE4ZBdmEnIDPHO5bR7hr2cds7gl/GYKv/GG8tgD6QOCKwViS8KYnAO0IUBP7pJhC+zIonsCqmHI3Qpf3Dws0K1WNkoVH66V6jcu7echvWi64peHzYN2CpOCs4ppLy/SuwU78hAyruMWLb2m+ROW9Nxjm13ltLpXq+X6k2nDLOZzoGfTcMMycnGVqT5Gcl1ByvSdA52Q91MGCQNVdNWJNcPSOn8Ms+o7qxIMO/uipTDKYGZrkh4CglL2qBIunezY6dSfoN+TJXlNB+LTIEoJeWrZX8wjdvAL8AdUInzw6wIH1dI+cHj/t8GTwYP+MMP/Rf48EP/CFbBNR12OpyNF8Fwuz9ohEuxMKL97PEVx3k2g/QPBw+9hzdEnMn78HIYFW9tc3Vno1iu7pV3Nt4pct0bovNcFHrYhbiAcpmuKzeEfhM4Gi85nzhPHGac9L/ov+Sc6b+EN08HT87DmXOYboSDrgGPqSxBczpgQyt75u5xYcVDFP8Uz+AxvP22f9j/ytHrz4FJv+wfgwI9HnyCvGllAwC5SwKAHb/FPR/1v8Ydq2VHDr4tEdj8oTcK38eOBj8A2If9vzrW1sr5eAR+hZrqYRc3is1u3SzFLRnuX6PjHHxG/v2L3xHgy2NPhT4HbToBcJ95SA9x1OGcDwEfpOI9OU+rgi6dFyi8aWZeeExj2Va8Wxxdz8ftiVz9ov81ODUl4eYY1XXzHkx73Pju5TuouoXVammzvLdeeKe47uqtuDi8M88D+hjAnoD0vnR5BoC/4fiv7VRXp84CzjMHRPVusVysQDxc2ytU9+DOq4PVP0YZ9l+ciW0IVrU8ChW8RqlPXjH/5CjmpwAbzcjTi8H9/vOr08NvYfmjIb1HG72AJmL/wFW9zcpeZXO9OAHFQ5SH6FwclL+En48GD8cRqgOjXNgoTgLDU65nX3l6FvGwY6q/A6m4USitTwATDwIng98M7o8HICQznivP8/I1QFZauyysl9yzgiaR0tbYbClt7RXW1irF7e2LW97BwY9LN/e2C6B029VCpXrv3mUN8s/cIDG7QHqCUObGtqsxyiDp4xu/HJuHnPJK8WaxUiyvFicnxvGh+Ciqper6RGzuGf95OWfkaUR1Z3tC3ugpJjJjsqO4vl6cjA96CdmU433g6zEPfMdjK8f6ZnV7b3Vzp1y9JAxQ/qfAgu9cZwzRYzwJYS5d3NrcLlX3ChsODgLp6hNuVyfEC9ZRV3rJdOApZqBjhTNBUSrAqkJ1sokJWNOn50RSLK+dhSPOIUZcIaxy795k8pO/OO4Q+YrSeoAuwc393Q8RgFq+gLf4feSl1n/j5nIcdpZix8I9iMQPRYTKd/9wTcoX1t/dxPuW3NILCNwuvVsGk65AhgGDlVL11gbQmbgCTIfYlrACBr3kW7cqxd3I5niptAn+5FZh+9aoe1d3KuCNq+K97iXvVk+QV1LqfO5I7AQjliu4/jOQ1QNy7f0KWTUUNpUol+BAMvCueL4X9ClNoyebbJ+ZllDnDy3in/pJIa3HI0DLrK9IBwfvV/bWCtXC3k4FciKJUM1ekVx4BP7v48dQGmqdOljSoikI2Ic25l0ojL6XqndFzJ3E6ivc68ZWt9CGXeQZFq/2nvb/EZYDJvgE6ulnXhLud6dAZTqR3QPauqaGfmK3WCnd/MBh3PB0F6zQ5l0IA8PHKL3CEZ+fFHrQ2IIOEU8IwHoEDv8TqO/7fwZj738BLg2qfaGwJzDwmIDRf+U6v6NkauHm54NPI0QTiHJPne7Gi/4zz7lw7eUrf42pGHDyyOs5BCyFWc8B3uP+SUpkg8iVsK6PaXLDZ2g0UOV///6P//nnrzF6fYIp0uDTpSS6BDeJb7+DXyfIu0MeTp2mCfDpJY+JD11ynRTo+eB+inCW8+7PIfje4A5eHAHTME3F0WOetUGsQVC/5uv9Bu/7kgO67whMqPMIenG48ACXeAlTnjg3hwrCwOnzEJ3Cm469LPWQ7wp5QP+fCAJmYMz7E29p8DbRNzCIIhvcR615AXrzUMilnXZSKiKI4FVco9w9KAtSa3FG+HQrsVMeOn5CkTphGtF78nJbi1xZEXp0QoSTfkUGrAELOBq9sdWtxbZoHZeNZTm3ks/Sbl+Ad8arZf46vo3iHSs4LzwODh1rOB9ATDrWCB1X3PzhuOI1H1ckxi73eXTncXThafToU+74kQcpv2bUu218oGCTL8+0ix94XLajnwRcypf/9Zx4QK/goGMiPfpk9Ikfn8UcZpdqquJ8Ru+9rqkqzsdqx+vKJ28Z6fE61vp6WutSPpsiDhry3k6ltFZ6f6c4VoPkPM2RgvOAnHl6BPy0To/YlfXLb162UbAGHjXdYl2Tvd4GuYij2tVVS2Xfg4a4lM+lSGkNLLpUPf0VWSuS9bdKZQhLu8VyoVyduGJVTr/R2KRa3pfWnbLRJswmHdBz3Wi/0k53sU1V7TV0s0sKOH2o8ii6/v+TVnZBMZllse9zH1vKT6cI2Ey1SAo7PyfF8uqt08cA7woM6KgB8Y7pdfZ6GtZV1TbZK21Qb9vU7toTa01f2mvsMl0BP/9qu9LgqmomT3E0w7ZefTt6lXZR2y/Ufq6W1y4dWolyelQbQwsm3V7mezdU/fvYTZbyMymyVSnu7Ba3yWrlg63q5ruVwtYtTBm3f+gTv9I+sZSfTZHVTUiw3q9gmrV7+qtK6WZptYC58Di94f/Pvu/F+7ZSHuAMbU+ULlG8Gvo1dGYjrdhVFqDpsK5NTo8h+nmQT49Ih5rENrrgI/CRWVO14dqHXQU7CypMNLqEKm0VqgHb5J8mCK3OdGLVodaHXIxgXoDyALnATTBC6/XTIwWHTv9ItLeQWXVVViBR6lpX3Hj1mfDfP/zut36ngOA8nsBgZww403EL8X2nENeDQpxZmFQbwIymy6OuzoilNnWI5MCWunm3YxtNk3ZafP61BPcxhdk53lpv0dMvda6tLQpvmoxs3yrIudm5FKk67NdgN/ev8+D2EC5ssByOFxYBI7HADmEvXE7VGyZ1StwOpP4U54DqmYZqE9up3fQLNUq9lt+lG6VSfp3ih3ktxEhNcF6kQQFdw1BBv9zGBkoldYnm5xbyMZfOXa7tmXYe615OO3+L7X/WU9mTnE0AAA==' | base64 -d | gunzip > /app/dist/modules/legal-documents/templates/pv-bilingual.template.html && \necho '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' | base64 -d | gunzip > /tmp/patch.js && node /tmp/patch.js && \nnode dist/main.js"
+        ],
+        "environment": [
+          {
+            "name": "BAILIFF_BILLING_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "GROWTH_WORKERS_ENABLED",
+            "value": "false"
+          },
+          {
+            "name": "COMMISSION_ENGINE_V2_SHADOW_MODE",
+            "value": "true"
+          },
+          {
+            "name": "TZ",
+            "value": "Africa/Tunis"
+          },
+          {
+            "name": "PAYMENT_DEFAULT_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "CAUTION_FORFEIT_ON_DEFAULT_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "S3_UPLOADS_BUCKET",
+            "value": "mazadtn-prod-uploads"
+          },
+          {
+            "name": "ALLOWED_ORIGINS",
+            "value": "https://www.mazadtn.com,https://admin.mazadtn.com,https://mazadtn.com,https://api.mazadtn.com,https://supervisor.mazadtn.com"
+          },
+          {
+            "name": "BAILIFF_SALES_LOTS_VALIDATION_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "BAILIFF_SUPERVISOR_LINK_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "ACCOUNTING_STRICT_MODE",
+            "value": "false"
+          },
+          {
+            "name": "S3_ASSETS_BUCKET",
+            "value": "mazadtn-prod-assets"
+          },
+          {
+            "name": "BANKING_WINNER_EMAIL_ENABLED",
+            "value": "false"
+          },
+          {
+            "name": "PUPPETEER_EXECUTABLE_PATH",
+            "value": "/usr/bin/chromium"
+          },
+          {
+            "name": "LEAD_IMPORT_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "COMMISSION_RULE_CACHE_ENABLED",
+            "value": "false"
+          },
+          {
+            "name": "AWS_REGION",
+            "value": "eu-west-3"
+          },
+          {
+            "name": "LEGAL_SIGNING_PUBLIC_KEY_PEM",
+            "value": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAO95MJ+qU1lXKOgZrjrURTj5F9qjHpCYaUlm1WavxRbY=\n-----END PUBLIC KEY-----"
+          },
+          {
+            "name": "PORT",
+            "value": "3000"
+          },
+          {
+            "name": "MFA_DEMO_BYPASS_EMAILS",
+            "value": "demo@mazadtn.com"
+          },
+          {
+            "name": "LEGAL_DOCUMENTS_SHADOW_MODE",
+            "value": "false"
+          },
+          {
+            "name": "TURNSTILE_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "WORKFLOW_AUDIT_CASE_MANAGEMENT_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "LEGAL_DOCUMENTS_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "MFA_BYPASS_DEMO_ACCOUNTS",
+            "value": "true"
+          },
+          {
+            "name": "BANKING_CONFIG_CENTER_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "NODE_ENV",
+            "value": "prod"
+          },
+          {
+            "name": "LEGAL_DOCUMENTS_PDF_ENGINE",
+            "value": "puppeteer"
+          },
+          {
+            "name": "INVOICE_AVIS_NUMBERING_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "BAILIFF_BILLING_DEFAULT_VAT_PERCENT",
+            "value": "19"
+          },
+          {
+            "name": "CRM_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "PAYMENT_AUTO_RELANCE_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "TURNSTILE_FAIL_OPEN",
+            "value": "true"
+          },
+          {
+            "name": "COMMISSION_ENGINE_V2_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "PAYMENT_OVERDUE_CRON_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "ACCOUNTING_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "BANKING_WINNER_BILINGUAL_TEMPLATE_ENABLED",
+            "value": "false"
+          },
+          {
+            "name": "GROWTH_REDIS_URL",
+            "value": "redis://mazadtn-prod-redis.nrvegv.0001.euw3.cache.amazonaws.com:6379"
+          },
+          {
+            "name": "BAILIFF_BILLING_SHADOW_MODE",
+            "value": "false"
+          },
+          {
+            "name": "TURNSTILE_REGISTER_ENABLED",
+            "value": "false"
+          },
+          {
+            "name": "LEGAL_DOCUMENTS_S3_BUCKET",
+            "value": "mazadtn-legal-documents-prod"
+          },
+          {
+            "name": "LEGAL_DOCUMENTS_PUBLIC_VERIFY_BASE_URL",
+            "value": "https://api.mazadtn.com/api/legal-documents/verify"
+          },
+          {
+            "name": "TURNSTILE_FORGOT_PASSWORD_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "BUYER_SUSPEND_ON_DEFAULT_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "LEGAL_DOCUMENTS_BILINGUAL_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "FINANCIAL_SETTLEMENT_ENGINE_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "COMMISSION_FREEZE_ENFORCED",
+            "value": "true"
+          },
+          {
+            "name": "FRONTEND_URL",
+            "value": "https://www.mazadtn.com"
+          },
+          {
+            "name": "LEGAL_SIGNING_PRIVATE_KEY_PEM",
+            "value": "***REDACTED***"
+          },
+          {
+            "name": "WORKFLOW_AUDIT_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "PICKUP_CODE_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "GROWTH_OUTBOX_RELAY_ENABLED",
+            "value": "true"
+          },
+          {
+            "name": "EMAIL_SEND_ENABLED",
+            "value": "true"
+          }
+        ],
+        "mountPoints": [],
+        "volumesFrom": [],
+        "secrets": [
+          {
+            "name": "DB_HOST",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_HOST::"
+          },
+          {
+            "name": "DB_PORT",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_PORT::"
+          },
+          {
+            "name": "DB_NAME",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_NAME::"
+          },
+          {
+            "name": "DB_USER",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_USER::"
+          },
+          {
+            "name": "DB_PASSWORD",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_PASSWORD::"
+          },
+          {
+            "name": "JWT_SECRET",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/app-DMqTkU:JWT_SECRET::"
+          },
+          {
+            "name": "GOOGLE_CLIENT_ID",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/app-DMqTkU:GOOGLE_CLIENT_ID::"
+          },
+          {
+            "name": "TURNSTILE_SECRET_KEY",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/app-DMqTkU:TURNSTILE_SECRET_KEY::"
+          },
+          {
+            "name": "BREVO_API_KEY",
+            "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/brevo-gUyCWL:apiKey::"
+          }
+        ],
+        "logConfiguration": {
+          "logDriver": "awslogs",
+          "options": {
+            "awslogs-group": "/ecs/mazadtn-prod-backend",
+            "awslogs-region": "eu-west-3",
+            "awslogs-stream-prefix": "ecs"
+          }
+        },
+        "systemControls": []
+      }
+    ],
+    "family": "mazadtn-prod-backend",
+    "taskRoleArn": "arn:aws:iam::814383264208:role/mazadtn-prod-ecs-task-role",
+    "executionRoleArn": "arn:aws:iam::814383264208:role/mazadtn-prod-ecs-task-execution-role",
+    "networkMode": "awsvpc",
+    "revision": 431,
+    "volumes": [],
+    "status": "ACTIVE",
+    "requiresAttributes": [
+      {
+        "name": "com.amazonaws.ecs.capability.logging-driver.awslogs"
+      },
+      {
+        "name": "ecs.capability.execution-role-awslogs"
+      },
+      {
+        "name": "com.amazonaws.ecs.capability.ecr-auth"
+      },
+      {
+        "name": "com.amazonaws.ecs.capability.docker-remote-api.1.19"
+      },
+      {
+        "name": "ecs.capability.secrets.asm.environment-variables"
+      },
+      {
+        "name": "com.amazonaws.ecs.capability.task-iam-role"
+      },
+      {
+        "name": "ecs.capability.execution-role-ecr-pull"
+      },
+      {
+        "name": "com.amazonaws.ecs.capability.docker-remote-api.1.18"
+      },
+      {
+        "name": "ecs.capability.task-eni"
+      }
+    ],
+    "placementConstraints": [],
+    "compatibilities": [
+      "EC2",
+      "MANAGED_INSTANCES",
+      "FARGATE"
+    ],
+    "requiresCompatibilities": [
+      "FARGATE"
+    ],
+    "cpu": "512",
+    "memory": "1024",
+    "registeredAt": "2026-07-29T18:11:19.871000+01:00",
+    "registeredBy": "arn:aws:iam::814383264208:user/MILADI"
+  },
+  "tags": []
+}

@@ -40,18 +40,18 @@ describe('PALIER 2.5 — Décision financière officielle', () => {
     }
   });
 
-  it('F0 rétrocompatible : 5 % → commission 50, net 950 (comportement historique)', () => {
+  it('F0 rétrocompatible : 5 % → commission 59.5 (HT 50 + TVA 9.5), net 940.5', () => {
     const d = decisionFrom('F0', 1000, 5);
-    expect(d.sellerCommissionAmount).toBe(50);
-    expect(d.sellerNetAmount).toBe(950);
+    expect(d.sellerCommissionAmount).toBe(59.5);
+    expect(d.sellerNetAmount).toBe(940.5);
     expect(d.ruleSource).toBe('GLOBAL');
   });
 
-  it('V2 autoritaire : un taux catégorie 7 % pilote réellement l\'argent (net 930)', () => {
+  it('V2 autoritaire : un taux catégorie 7 % pilote réellement l\'argent (net 916.7)', () => {
     const d = decisionFrom('V2', 1000, 7, 'DIRECT');
     expect(d.sellerRatePercent).toBe(7);
-    expect(d.sellerCommissionAmount).toBe(70);
-    expect(d.sellerNetAmount).toBe(930); // ≠ 950 : F0 n'écrase pas V2
+    expect(d.sellerCommissionAmount).toBe(83.3); // HT 70 + TVA 13.3
+    expect(d.sellerNetAmount).toBe(916.7); // ≠ 940.5 : F0 n'écrase pas V2
     expect(d.ruleSource).toBe('DIRECT');
   });
 
@@ -80,7 +80,7 @@ describe('PALIER 2.5 — Décision financière officielle', () => {
 
   it('montants extrêmes : 0, 1, décimales', () => {
     expect(decisionFrom('F0', 0, 5).sellerNetAmount).toBe(0);
-    expect(decisionFrom('F0', 1, 5).sellerCommissionAmount).toBeCloseTo(0.05, 3);
+    expect(decisionFrom('F0', 1, 5).sellerCommissionAmount).toBeCloseTo(0.06, 3);
     expect(decisionFrom('F0', 99.999, 5).hammerPrice).toBe(99.999);
   });
 
@@ -97,14 +97,14 @@ describe('PALIER 2.5 — Décision financière officielle', () => {
   });
 
   it('comparateur EXPECTED_RULE_DIFFERENCE + orientation comparison − official', () => {
-    // V2 officiel 7 %, F0 comparateur 5 % → diff = F0 − V2 = 50 − 70 = −20
+    // V2 officiel 7 %, F0 comparateur 5 % → diff = F0 − V2 = 59.5 − 83.3 = −23.8
     const r = compareCommissionDecisions({
       officialEngine: 'V2', comparisonEngine: 'F0',
       officialDecision: decisionFrom('V2', 1000, 7), comparisonDecision: decisionFrom('F0', 1000, 5),
     });
     expect(r.match).toBe(false);
     expect(r.classification).toBe('EXPECTED_RULE_DIFFERENCE');
-    expect(r.commissionDifference).toBe(-20);
+    expect(r.commissionDifference).toBe(-23.8);
     expect(r.comparisonDirection).toBe('F0 - V2');
   });
 });

@@ -13,6 +13,7 @@ import { LoginDto } from './dto/login.dto';
 import { EmailService } from '../email/email.service';
 import { MfaService } from '../security/services/mfa.service';
 import { normalizeRole, isBailiffRole } from '../../common/auth/role-aliases';
+import { normalizeLocale } from '../../common/email-i18n';
 import { normalizeGovernorate } from '../../common/tunisia-governorates';
 // Auth-Pro Sprint 1 — état de complétion du compte (source de vérité serveur, additif).
 import {
@@ -105,19 +106,13 @@ export class AuthService {
       if (!isValidPassword) {
         throw new UnauthorizedException(GENERIC_AUTH_ERROR);
       }
-      // Régénérer et renvoyer un code à 6 chiffres par email
-      const verificationCode = String(Math.floor(100000 + Math.random() * 900000));
-      const verificationExpires = new Date(Date.now() + 60 * 60 * 1000); // 1 h
-      await this.usersRepository.update((user as any).id, {
-        emailVerificationToken: verificationCode,
-        emailVerificationExpires: verificationExpires,
-      } as any);
-      const displayName = [user.firstName, user.lastName].filter(Boolean).join(' ') || user.email;
-      this.emailService.sendAccountValidationEmail({
-        email: user.email,
-        name: displayName,
-        code: verificationCode,
-      }).catch(err => console.error('Resend verification code failed:', err?.message));
+      // FIX (2026-08-05) : NE PAS régénérer ni renvoyer de code ici.
+      // Un code a déjà été envoyé à l'inscription (valable 1 h) et un endpoint
+      // dédié `/auth/resend-verification-code` (rate-limité 3/min) permet d'en
+      // redemander un explicitement. Renvoyer un code à CHAQUE login provoquait
+      // un DOUBLE e-mail (inscription + auto-login du front) et invalidait le
+      // code précédent (l'utilisateur saisissait un code déjà périmé).
+      // On se contente d'indiquer au front que la vérification e-mail est requise.
       return { pending_email: true, email: user.email };
     }
 
@@ -443,6 +438,12 @@ export class AuthService {
       email,
       phone,
       city: city || null,
+      // PHASE 7 — préférence linguistique capturée à l'inscription (additif).
+      // NULL si absente → repli 'fr' à l'envoi. Normalisée vers fr/ar/en.
+      languageCode:
+        (data?.languageCode ?? data?.language_code)
+          ? normalizeLocale(data.languageCode ?? data.language_code)
+          : null,
       sellerPhone: isSeller ? phone : null,
       sellerEmail: isSeller ? email : null,
       passwordHash,
@@ -498,6 +499,7 @@ export class AuthService {
       email,
       name: displayName,
       code: verificationCode,
+      lang: (saved as any)?.languageCode ?? null,
     }).catch((err) => console.error('Validation email failed:', err?.message));
 
     return {
@@ -579,6 +581,7 @@ export class AuthService {
       email: user.email,
       name: displayName,
       token: resetToken,
+      lang: (user as any)?.languageCode ?? null,
     }).catch((err) => console.error('Password reset email failed:', err?.message));
 
     return { success: true };
@@ -713,6 +716,7 @@ export class AuthService {
       email: user.email,
       name: displayName,
       code: verificationCode,
+      lang: (user as any)?.languageCode ?? null,
     }).catch(err => console.error('Resend code failed:', err?.message));
 
     return { success: true };

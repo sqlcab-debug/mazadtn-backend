@@ -104,6 +104,15 @@ export const GROWTH_FLAGS = {
   ML_TRAINING: 'growth.ml.training.enabled',
   /** Inférence ML. OFF par défaut. Ne peut JAMAIS déclencher d'action métier. */
   ML_INFERENCE: 'growth.ml.inference.enabled',
+  // ── Phase 5 — Temporal Data Instrumentation — TOUS OFF par défaut ──
+  /** Master de l'historisation temporelle. OFF ⇒ aucune capture, aucun snapshot. */
+  TEMPORAL_ENABLED: 'growth.temporalCollection.enabled',
+  /** Capture périodique (scheduler). OFF par défaut. */
+  TEMPORAL_SCHEDULER: 'growth.temporalCollection.scheduler.enabled',
+  /** Capture event-driven (debounce). OFF par défaut. */
+  TEMPORAL_EVENT_DRIVEN: 'growth.temporalCollection.eventDriven.enabled',
+  /** Backfill (uniquement si événements horodatés le permettent). OFF par défaut. */
+  TEMPORAL_BACKFILL: 'growth.temporalCollection.backfill.enabled',
 } as const;
 
 /** Nom des queues BullMQ (préfixées pour isolation). */

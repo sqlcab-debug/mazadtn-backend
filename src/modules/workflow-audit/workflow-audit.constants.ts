@@ -86,6 +86,13 @@ export const RULE_CATALOG: RuleDef[] = [
     legalImpact: false, financialImpact: false, enabled: true, decisionStatus: 'ACTIVE',
   },
   {
+    code: 'R-A7', label: 'SALE_WITHOUT_RESPONSIBLE',
+    description: 'Vente (non supprimée) sans responsable (created_by NULL) — traçabilité/responsabilité incomplète. Cas typique : vente dupliquée sans reprise du responsable.',
+    spaces: ['SUPERVISEUR', 'ADMIN'], entityType: 'SALE', severity: 'MEDIUM', checkType: 'SQL_CHECK',
+    owner: 'ADMIN', correctionMode: 'RESPONSIBLE_OWNER',
+    legalImpact: false, financialImpact: false, enabled: true, decisionStatus: 'ACTIVE',
+  },
+  {
     code: 'R-B3', label: 'LEGAL_REVIEW_ORPHAN',
     description: 'Vente en legal_review sans révision juridique active correspondante.',
     spaces: ['SUPERVISEUR'], entityType: 'SALE', severity: 'HIGH', checkType: 'CROSS_ENTITY_CHECK',

@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="ar" dir="ltr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>محضر رسمي - Procès-Verbal Officiel</title>
+  <style>
+    /* ═══════════════════════════════════════════════════════════════
+       PV 2.0 — DOCUMENT OFFICIEL PREMIUM (A4, bilingue AR/FR + certificat)
+       Polices locales (Alpine: font-noto-arabic, font-noto, ttf-freefont)
+       Aucune ressource réseau (pas de CDN) → rendu ECS fiable.
+       ═══════════════════════════════════════════════════════════════ */
+    @font-face { font-family:'NotoArabic'; src:local('Noto Naskh Arabic'),local('NotoNaskhArabic'),local('Noto Sans Arabic'),local('NotoSansArabic'); font-weight:normal; }
+    @font-face { font-family:'NotoArabic'; src:local('Noto Naskh Arabic Bold'),local('NotoNaskhArabic-Bold'),local('Noto Sans Arabic Bold'); font-weight:bold; }
+    @font-face { font-family:'PremiumSerif'; src:local('FreeSerif'),local('DejaVu Serif'),local('Liberation Serif'),local('Georgia'),local('Times New Roman'); }
+    @font-face { font-family:'PremiumSans'; src:local('Noto Sans'),local('DejaVu Sans'),local('Liberation Sans'),local('FreeSans'); }
+
+    :root{
+      --navy:#0f1f3d; --navy2:#1c3a6e; --gold:#a67c00; --gold-l:#c9a227;
+      --seal:#8a1c1c; --ink:#1a1a2e; --muted:#5a6172; --line:#e3e7ef; --bg-soft:#f6f8fc;
+    }
+    *{ margin:0; padding:0; box-sizing:border-box; }
+    html{ font-size:10pt; }
+    body{ font-family:'PremiumSans','DejaVu Sans',Arial,sans-serif; color:var(--ink); background:#fff; }
+
+    .rtl{ direction:rtl; text-align:right; font-family:'NotoArabic','Noto Naskh Arabic',serif; }
+    .ltr{ direction:ltr; text-align:left; font-family:'PremiumSans',Arial,sans-serif; }
+    .serif{ font-family:'PremiumSerif','DejaVu Serif',Georgia,serif; }
+
+    .page{ width:210mm; min-height:297mm; padding:16mm 17mm 22mm; margin:0 auto; position:relative; page-break-after:always; background:#fff; }
+    .page:last-child{ page-break-after:auto; }
+
+    /* ── Watermark discret ─────────────────────────────── */
+    .watermark{ position:absolute; top:50%; left:50%; transform:translate(-50%,-50%) rotate(-32deg);
+      font-size:58pt; font-weight:800; color:rgba(15,31,61,0.035); letter-spacing:4px;
+      pointer-events:none; user-select:none; white-space:nowrap; z-index:0; }
+    .page-content{ position:relative; z-index:1; }
+
+    /* ── En-tête premium ───────────────────────────────── */
+    .top-rule{ height:3px; background:linear-gradient(90deg,var(--navy) 0%,var(--gold) 55%,var(--seal) 100%); border-radius:2px; }
+    .header{ display:flex; align-items:center; justify-content:space-between; margin:10px 0 6px; }
+    .brand{ display:flex; align-items:center; gap:9px; }
+    .brand .logo{ width:40px; height:40px; border-radius:8px; background:var(--navy);
+      display:flex; align-items:center; justify-content:center; color:#fff; font-weight:800; font-size:13pt; }
+    .brand .logo b{ color:var(--gold-l); }
+    .brand .name{ font-weight:800; font-size:13pt; color:var(--navy); letter-spacing:.3px; }
+    .brand .name span{ color:var(--gold); }
+    .brand .sub{ font-size:7pt; color:var(--muted); letter-spacing:1.5px; text-transform:uppercase; }
+    .seal{ width:70px; height:70px; border:2px double var(--seal); border-radius:50%; display:flex;
+      flex-direction:column; align-items:center; justify-content:center; text-align:center;
+      color:var(--seal); font-size:6.5pt; font-weight:700; line-height:1.25; letter-spacing:.5px; transform:rotate(-8deg); }
+    .seal .big{ font-size:8pt; }
+
+    /* ── Bandeau officiel (4 pastilles) ────────────────── */
+    .ribbon{ display:flex; gap:6px; margin:10px 0; }
+    .ribbon .pill{ flex:1; text-align:center; padding:6px 4px; border-radius:5px; font-size:7.5pt;
+      font-weight:800; letter-spacing:.6px; color:#fff; background:var(--navy); }
+    .ribbon .pill.valid{ background:#1e6b3a; } .ribbon .pill.stamp{ background:var(--navy2); }
+    .ribbon .pill.sign{ background:var(--gold); }
+    .ribbon .pill small{ display:block; font-size:6pt; font-weight:600; opacity:.85; }
+
+    /* ── Numéro officiel ───────────────────────────────── */
+    .docno{ display:flex; justify-content:space-between; align-items:center; background:var(--bg-soft);
+      border:1px solid var(--line); border-left:4px solid var(--seal); padding:7px 12px; border-radius:4px; margin:8px 0; }
+    .docno.rtl-b{ border-left:1px solid var(--line); border-right:4px solid var(--seal); }
+    .docno .lbl{ font-size:7.5pt; color:var(--muted); font-weight:700; letter-spacing:.5px; }
+    .docno .val{ font-size:11pt; font-weight:800; color:var(--navy); font-family:'Courier New','DejaVu Sans Mono',monospace; }
+
+    /* ── Titre ─────────────────────────────────────────── */
+    .title{ text-align:center; margin:14px 0 6px; }
+    .title h1{ font-size:16pt; font-weight:800; color:var(--navy); line-height:1.45; letter-spacing:.3px; }
+    .title .kicker{ font-size:8pt; color:var(--gold); font-weight:700; letter-spacing:2px; text-transform:uppercase; margin-bottom:3px; }
+    .title .divider{ height:2px; width:70%; margin:8px auto 0; background:linear-gradient(90deg,transparent,var(--gold) 25%,var(--gold) 75%,transparent); }
+
+    /* ── Sections ──────────────────────────────────────── */
+    .section{ margin:11px 0; }
+    .sec-h{ display:flex; align-items:center; gap:7px; background:linear-gradient(90deg,var(--navy),var(--navy2));
+      color:#fff; padding:5px 11px; border-radius:3px; font-size:9pt; font-weight:800; letter-spacing:.4px; }
+    .sec-h .n{ background:var(--gold); color:#fff; width:15px; height:15px; border-radius:50%; display:inline-flex;
+      align-items:center; justify-content:center; font-size:7.5pt; }
+    .sec-h.ar{ font-family:'NotoArabic','Noto Naskh Arabic',serif; font-size:10pt; }
+
+    table.grid{ width:100%; border-collapse:collapse; border:1px solid var(--line); border-top:none; }
+    table.grid td{ padding:5px 10px; font-size:9pt; border-bottom:1px solid #eef1f6; vertical-align:middle; }
+    table.grid tr:last-child td{ border-bottom:none; }
+    table.grid .k{ font-weight:700; color:var(--muted); width:38%; background:#fafbfe; border-right:1px solid #eef1f6; }
+    table.grid .v{ color:var(--ink); width:62%; word-break:break-word; }
+    table.grid.rtl .k{ text-align:right; border-right:none; border-left:1px solid #eef1f6; }
+    table.grid.rtl .v{ text-align:right; }
+    .mono{ font-family:'Courier New','DejaVu Sans Mono',monospace !important; font-size:8pt !important; direction:ltr !important; }
+
+    /* ── Déclaration / constatations (prose) ───────────── */
+    .prose{ border:1px solid var(--line); border-left:3px solid var(--gold); background:#fffdf6;
+      padding:10px 13px; font-size:9.5pt; line-height:1.75; color:#333; border-radius:3px; }
+    .prose.rtl{ border-left:1px solid var(--line); border-right:3px solid var(--gold); }
+    .prose .lead{ font-weight:700; color:var(--navy); }
+
+    /* ── Horodatage ────────────────────────────────────── */
+    .stamp-box{ display:flex; gap:10px; }
+    .stamp-box .cell{ flex:1; text-align:center; border:1px solid var(--line); border-radius:5px; padding:8px 4px; background:var(--bg-soft); }
+    .stamp-box .cell .t{ font-size:7pt; color:var(--muted); text-transform:uppercase; letter-spacing:.8px; }
+    .stamp-box .cell .d{ font-size:9.5pt; font-weight:800; color:var(--navy); margin-top:3px; }
+
+    /* ── Signature ─────────────────────────────────────── */
+    .sign{ margin-top:14px; display:flex; justify-content:flex-end; }
+    .sign.rtl{ justify-content:flex-start; }
+    .sign .box{ width:62%; text-align:center; }
+    .sign .line{ border-top:1.5px solid var(--navy); margin-bottom:5px; }
+    .sign .who{ font-weight:800; color:var(--navy); font-size:10pt; }
+    .sign .role{ font-size:8.5pt; color:var(--muted); }
+    .sign .es{ margin-top:5px; display:inline-block; font-size:7pt; font-weight:700; color:var(--gold);
+      border:1px solid var(--gold); border-radius:3px; padding:2px 8px; letter-spacing:.5px; }
+
+    /* ── Certificat / crypto ───────────────────────────── */
+    .cert-hero{ text-align:center; border:2px double var(--navy); border-radius:8px; padding:14px; margin:12px 0; background:var(--bg-soft); }
+    .cert-hero h2{ font-size:14pt; color:var(--navy); font-weight:800; letter-spacing:.5px; }
+    .cert-hero p{ font-size:8.5pt; color:var(--muted); margin-top:4px; }
+    .qr-wrap{ display:flex; gap:16px; align-items:center; border:1px solid var(--line); border-radius:6px; padding:12px; background:#fff; }
+    .qr-wrap img{ width:118px; height:118px; border:3px solid var(--navy); border-radius:6px; display:block; }
+    .qr-wrap .txt{ flex:1; font-size:9pt; line-height:1.6; color:#444; }
+    .qr-wrap .url{ font-family:'Courier New',monospace; font-size:7.5pt; color:#1a5276; word-break:break-all; font-weight:700; }
+    .hash-box{ background:#0d1526; color:#7fe0a8; padding:9px 11px; border-radius:5px; font-family:'Courier New','DejaVu Sans Mono',monospace;
+      font-size:7pt; line-height:2; word-break:break-all; direction:ltr; text-align:left; margin-top:6px; }
+    .hash-box .k{ color:#6f9be0; font-weight:700; }
+
+    .legal-list{ list-style:none; }
+    .legal-list li{ font-size:8.5pt; color:#333; padding:4px 0 4px 16px; border-bottom:1px dotted #e3e7ef; position:relative; }
+    .legal-list li:before{ content:'§'; position:absolute; left:0; color:var(--gold); font-weight:800; }
+    .legal-list.rtl li{ padding:4px 16px 4px 0; text-align:right; } .legal-list.rtl li:before{ left:auto; right:0; }
+
+    .warn{ background:#fff8e6; border:1px solid #e8c766; border-radius:4px; padding:7px 11px; font-size:8.5pt; color:#7a5600; line-height:1.6; margin:8px 0; }
+    .warn.rtl{ direction:rtl; text-align:right; font-family:'NotoArabic',serif; }
+
+    /* ── Pied de page ──────────────────────────────────── */
+    .footer{ position:absolute; bottom:11mm; left:17mm; right:17mm; }
+    .footer .fr-rule{ height:2px; background:linear-gradient(90deg,var(--navy),var(--gold),var(--seal)); margin-bottom:5px; }
+    .footer .legal{ text-align:center; font-size:8.5pt; font-weight:800; color:var(--seal); }
+    .footer .legal.ar{ font-family:'NotoArabic',serif; font-size:10pt; }
+    .footer .meta{ text-align:center; font-size:6.5pt; color:#9aa2b1; margin-top:2px; font-family:'Courier New',monospace; }
+
+    @media print{ .page{ page-break-after:always; } .page:last-child{ page-break-after:auto; } }
+    @page{ size:A4; margin:0; }
+  </style>
+</head>
+<body>
+
+<!-- ══════════════════ PAGE 1 — ARABE (النسخة القانونية المعتمدة) ══════════════════ -->
+<div class="page rtl">
+  <div class="watermark" style="font-family:'NotoArabic',serif;">مزاد تونس</div>
+  <div class="page-content">
+    <div class="top-rule"></div>
+    <div class="header" style="flex-direction:row-reverse;">
+      <div class="brand" style="flex-direction:row-reverse;">
+        <div class="logo">M<b>TN</b></div>
+        <div style="text-align:right;">
+          <div class="name">مزاد<span>TN</span></div>
+          <div class="sub">المنصة الرسمية للمزادات</div>
+        </div>
+      </div>
+      <div class="seal"><span class="big">وثيقة</span><span>رسمية</span><span>موقّعة</span></div>
+    </div>
+
+    <div class="ribbon" style="flex-direction:row-reverse;">
+      <div class="pill">وثيقة رسمية<small>OFFICIEL</small></div>
+      <div class="pill valid">مُصادَق عليها<small>VALIDÉ</small></div>
+      <div class="pill stamp">مؤرّخة<small>HORODATÉ</small></div>
+      <div class="pill sign">موقّعة إلكترونياً<small>SIGNÉ</small></div>
+    </div>
+
+    <div class="docno rtl-b">
+      <span class="lbl">رقم المحضر الرسمي</span>
+      <span class="val">PV-MAZADTN-2026-000042</span>
+    </div>
+    <div class="docno rtl-b" style="border-right-color:var(--gold); background:#fffaf0;">
+      <span class="lbl">المرجع العربي</span>
+      <span class="val" style="font-family:'NotoArabic',serif;">م.إ-مزاد تونس-2026-000042</span>
+    </div>
+
+    <div class="title">
+      <div class="kicker">الجمهورية التونسية</div>
+      <h1 style="font-family:'NotoArabic','Noto Naskh Arabic',serif;">محضر رسمي في المصادقة القانونية<br>من قِبَل عدل منفذ</h1>
+      <div class="divider"></div>
+    </div>
+
+    <!-- Déclaration -->
+    <div class="section">
+      <div class="sec-h ar"><span class="n">١</span> التصريح القانوني</div>
+      <div class="prose rtl">
+        أُصرّح أنا الممضي أسفله، <span class="lead">Maître Ahmed Ben Salah</span>، عدل منفذ مختصّ ترابياً،
+        بأنّني قمتُ بالمصادقة القانونية على البيع بالمزاد المذكور طبقاً للمعطيات المسجّلة بمنصة مزاد تونس.
+      </div>
+    </div>
+
+    <!-- Identité huissier -->
+    <div class="section">
+      <div class="sec-h ar"><span class="n">٢</span> هوية العدل المنفذ</div>
+      <table class="grid rtl">
+        <tr><td class="k">الصفة</td><td class="v">Maître</td></tr>
+        <tr><td class="k">الاسم الكامل</td><td class="v">Ahmed Ben Salah</td></tr>
+        <tr><td class="k">الصفة القانونية</td><td class="v">عدل منفذ</td></tr>
+        <tr><td class="k">مكتب العدل المنفذ</td><td class="v">Étude Maître Ben Salah</td></tr>
+        <tr><td class="k">رقم البطاقة المهنية</td><td class="v mono">HJ-2021-0456</td></tr>
+        <tr><td class="k">الدائرة الترابية</td><td class="v">Zarzis, Médenine</td></tr>
+        <tr><td class="k">الهاتف المهني</td><td class="v mono">+216 75 123 456</td></tr>
+        <tr><td class="k">البريد المهني</td><td class="v mono">contact@etude-bensalah.tn</td></tr>
+      </table>
+    </div>
+
+    
+    <!-- Mission -->
+    <div class="section">
+      <div class="sec-h ar"><span class="n">٣</span> المهمة المُسنَدة</div>
+      <table class="grid rtl">
+        <tr><td class="k">مرجع البيع</td><td class="v mono">V-2026-0087</td></tr>
+        <tr><td class="k">عنوان البيع</td><td class="v">Vente aux enchères — Matériel industriel</td></tr>
+        <tr><td class="k">المُنظّم / البائع</td><td class="v">Société TunisMétal SARL</td></tr>
+        <tr><td class="k">عدد اللوطات</td><td class="v mono">12</td></tr>
+        <tr><td class="k">تاريخ البداية</td><td class="v">10/08/2026 11:00</td></tr>
+        <tr><td class="k">موضوع المهمة</td><td class="v" style="font-weight:700; color:var(--seal);">المصادقة القانونية من قِبَل العدل المنفذ</td></tr>
+      </table>
+    </div>
+
+    <!-- Constatations -->
+    <div class="section">
+      <div class="sec-h ar"><span class="n">٤</span> المعاينات</div>
+      <div class="prose rtl">بعد فحص العناصر المسجّلة بمنصة مزاد تونس، تمّت المعاينات التالية:</div>
+      <table class="grid rtl" style="margin-top:6px;">
+        <tr><td class="k">حالة البيع</td><td class="v" style="font-weight:700;">نشطة</td></tr>
+        <tr><td class="k">مبلغ الكفالة</td><td class="v">500 د.ت</td></tr>
+        <tr><td class="k">تاريخ النهاية</td><td class="v">20/08/2026 19:00</td></tr>
+        <tr><td class="k">نتيجة المصادقة</td><td class="v" style="font-weight:700; color:#1e6b3a;">المصادقة القانونية من قِبَل العدل المنفذ</td></tr>
+      </table>
+    </div>
+    
+
+    
+
+    <!-- Horodatage -->
+    <div class="section">
+      <div class="sec-h ar"><span class="n">٦</span> التأريخ الرسمي</div>
+      <div class="stamp-box" style="flex-direction:row-reverse;">
+        <div class="cell"><div class="t">التوقيت التونسي</div><div class="d">03/08/2026 11:30 (Tunis)</div></div>
+        <div class="cell"><div class="t">UTC</div><div class="d mono" style="font-size:8pt;">2026-08-03 09:30:00.000 UTC</div></div>
+        <div class="cell"><div class="t">المنطقة الزمنية</div><div class="d">Africa/Tunis</div></div>
+      </div>
+    </div>
+
+    <!-- Signature -->
+    <div class="sign rtl">
+      <div class="box">
+        <div class="line"></div>
+        <div class="who">Maître Ahmed Ben Salah</div>
+        <div class="role">عدل منفذ</div>
+        <span class="es">توقيع إلكتروني Ed25519</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer rtl">
+    <div class="fr-rule"></div>
+    <div class="legal ar">النسخة العربية هي النسخة القانونية المعتمدة</div>
+    <div class="meta">PV-MAZADTN-2026-000042 — صفحة ١/٣ — MazadTN — 2026-08-03 09:30:00.000 UTC</div>
+  </div>
+</div>
+
+<!-- ══════════════════ PAGE 2 — FRANÇAIS ══════════════════ -->
+<div class="page ltr">
+  <div class="watermark">MAZADTN</div>
+  <div class="page-content">
+    <div class="top-rule"></div>
+    <div class="header">
+      <div class="brand">
+        <div class="logo">M<b>TN</b></div>
+        <div>
+          <div class="name">Mazad<span>TN</span></div>
+          <div class="sub">Plateforme officielle d'enchères</div>
+        </div>
+      </div>
+      <div class="seal"><span class="big">DOCUMENT</span><span>OFFICIEL</span><span>SIGNÉ</span></div>
+    </div>
+
+    <div class="ribbon">
+      <div class="pill">DOCUMENT OFFICIEL<small>وثيقة رسمية</small></div>
+      <div class="pill valid">VALIDÉ<small>مُصادق</small></div>
+      <div class="pill stamp">HORODATÉ<small>مؤرّخ</small></div>
+      <div class="pill sign">SIGNÉ ÉLECTRONIQUEMENT<small>موقّع</small></div>
+    </div>
+
+    <div class="docno">
+      <span class="lbl">N° OFFICIEL DU PROCÈS-VERBAL</span>
+      <span class="val">PV-MAZADTN-2026-000042</span>
+    </div>
+
+    <div class="title">
+      <div class="kicker">République Tunisienne</div>
+      <h1 class="serif">PROCÈS-VERBAL OFFICIEL DE VALIDATION<br>PAR HUISSIER DE JUSTICE</h1>
+      <div class="divider"></div>
+    </div>
+
+    <div class="section">
+      <div class="sec-h"><span class="n">1</span> DÉCLARATION JURIDIQUE</div>
+      <div class="prose">
+        Je soussigné, <span class="lead">Maître Ahmed Ben Salah</span>, Huissier de Justice territorialement
+        compétent, certifie avoir procédé à la validation juridique de la présente vente conformément aux informations
+        enregistrées dans la plateforme MAZADTN.
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-h"><span class="n">2</span> IDENTITÉ DE L'HUISSIER DE JUSTICE</div>
+      <table class="grid">
+        <tr><td class="k">Civilité</td><td class="v">Maître</td></tr>
+        <tr><td class="k">Nom et prénom</td><td class="v">Ahmed Ben Salah</td></tr>
+        <tr><td class="k">Qualité</td><td class="v">Huissier de Justice</td></tr>
+        <tr><td class="k">Étude / Cabinet</td><td class="v">Étude Maître Ben Salah</td></tr>
+        <tr><td class="k">N° professionnel</td><td class="v mono">HJ-2021-0456</td></tr>
+        <tr><td class="k">Ressort territorial</td><td class="v">Zarzis, Médenine</td></tr>
+        <tr><td class="k">Téléphone professionnel</td><td class="v mono">+216 75 123 456</td></tr>
+        <tr><td class="k">Email professionnel</td><td class="v mono">contact@etude-bensalah.tn</td></tr>
+      </table>
+    </div>
+
+    
+    <div class="section">
+      <div class="sec-h"><span class="n">3</span> MISSION CONFIÉE</div>
+      <table class="grid">
+        <tr><td class="k">Référence de la vente</td><td class="v mono">V-2026-0087</td></tr>
+        <tr><td class="k">Titre</td><td class="v">Vente aux enchères — Matériel industriel</td></tr>
+        <tr><td class="k">Organisateur / Vendeur</td><td class="v">Société TunisMétal SARL</td></tr>
+        <tr><td class="k">Nombre de lots</td><td class="v mono">12</td></tr>
+        <tr><td class="k">Date</td><td class="v">10/08/2026 11:00</td></tr>
+        <tr><td class="k">Objet de la mission</td><td class="v" style="font-weight:700; color:var(--seal);">Validation Juridique par l'Huissier</td></tr>
+      </table>
+    </div>
+
+    <div class="section">
+      <div class="sec-h"><span class="n">4</span> CONSTATATIONS</div>
+      <div class="prose">Après examen des éléments enregistrés dans la plateforme MAZADTN, les constatations suivantes ont été établies :</div>
+      <table class="grid" style="margin-top:6px;">
+        <tr><td class="k">Vente</td><td class="v">Vente aux enchères — Matériel industriel (V-2026-0087)</td></tr>
+        <tr><td class="k">Statut</td><td class="v" style="font-weight:700;">ACTIVE</td></tr>
+        <tr><td class="k">Vendeur</td><td class="v">Société TunisMétal SARL</td></tr>
+        <tr><td class="k">Lots</td><td class="v mono">12</td></tr>
+        <tr><td class="k">Caution</td><td class="v">500 TND</td></tr>
+        <tr><td class="k">Période</td><td class="v">10/08/2026 11:00 → 20/08/2026 19:00</td></tr>
+        <tr><td class="k">Validation</td><td class="v" style="font-weight:700; color:#1e6b3a;">Validation Juridique par l'Huissier</td></tr>
+      </table>
+    </div>
+    
+
+    
+
+    <div class="section">
+      <div class="sec-h"><span class="n">6</span> HORODATAGE OFFICIEL</div>
+      <div class="stamp-box">
+        <div class="cell"><div class="t">Heure de Tunis</div><div class="d">03/08/2026 11:30 (Tunis)</div></div>
+        <div class="cell"><div class="t">UTC</div><div class="d mono" style="font-size:8pt;">2026-08-03 09:30:00.000 UTC</div></div>
+        <div class="cell"><div class="t">Fuseau horaire</div><div class="d">Africa/Tunis</div></div>
+      </div>
+    </div>
+
+    <div class="sign">
+      <div class="box">
+        <div class="line"></div>
+        <div class="who">Maître Ahmed Ben Salah</div>
+        <div class="role">Huissier de Justice</div>
+        <span class="es">Signature électronique Ed25519</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="fr-rule"></div>
+    <div class="legal">La version arabe fait foi juridiquement.</div>
+    <div class="meta">PV-MAZADTN-2026-000042 — Page 2/3 — MazadTN — 2026-08-03 09:30:00.000 UTC</div>
+  </div>
+</div>
+
+<!-- ══════════════════ PAGE 3 — CERTIFICAT D'AUTHENTICITÉ ══════════════════ -->
+<div class="page ltr">
+  <div class="watermark">MAZADTN</div>
+  <div class="page-content">
+    <div class="top-rule"></div>
+    <div class="header">
+      <div class="brand">
+        <div class="logo">M<b>TN</b></div>
+        <div><div class="name">Mazad<span>TN</span></div><div class="sub">Certificat d'authenticité</div></div>
+      </div>
+      <div class="seal"><span class="big">CERTIFIÉ</span><span>Ed25519</span><span>SHA-256</span></div>
+    </div>
+
+    <div class="cert-hero">
+      <h2 class="serif">CERTIFICAT D'AUTHENTICITÉ NUMÉRIQUE</h2>
+      <p>شهادة الأصالة الرقمية — Ce certificat atteste l'intégrité et la signature électronique du présent procès-verbal.</p>
+    </div>
+
+    <div class="section">
+      <div class="sec-h"><span class="n">7</span> VÉRIFICATION EN LIGNE (QR)</div>
+      <div class="qr-wrap">
+        <img src="data:image/png;base64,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" alt="QR Code de vérification" />
+        <div class="txt">
+          <p style="font-weight:700; margin-bottom:4px;">Scannez le code ou visitez l'URL pour vérifier ce document :</p>
+          <p class="url">https://api.mazadtn.com/api/legal-documents/verify/00000000-0000-0000-0000-000000000abc</p>
+          <p style="margin-top:7px; font-size:8pt; color:#666;">Toute autorité judiciaire ou administrative peut vérifier l'authenticité de ce procès-verbal de manière indépendante.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-h"><span class="n">8</span> IDENTIFIANTS &amp; EMPREINTES</div>
+      <table class="grid">
+        <tr><td class="k">N° officiel du PV</td><td class="v mono">PV-MAZADTN-2026-000042</td></tr>
+        <tr><td class="k">Identifiant unique (UUID)</td><td class="v mono">99999999-9999-9999-9999-999999999999</td></tr>
+        <tr><td class="k">Algorithme de signature</td><td class="v mono">Ed25519</td></tr>
+        <tr><td class="k">Identifiant de signature</td><td class="v mono">sig-7c2f-2026-000042</td></tr>
+        <tr><td class="k">Empreinte du contenu (SHA-256)</td><td class="v mono">9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08</td></tr>
+      </table>
+      <div class="hash-box">
+<span class="k">ALGO    :</span> Ed25519
+<span class="k">SIG_ID  :</span> sig-7c2f-2026-000042
+<span class="k">PREV    :</span> e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+<span class="k">CURRENT :</span> 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+<span class="k">UUID    :</span> 99999999-9999-9999-9999-999999999999</div>
+    </div>
+
+    <div class="section">
+      <div class="sec-h"><span class="n">9</span> BASE LÉGALE — الأساس القانوني</div>
+      <ul class="legal-list">
+        <li>Conditions Générales d'Utilisation de la plateforme MAZADTN <span style="color:#888; font-family:'NotoArabic',serif;">— الشروط العامة لاستخدام منصة مزاد تونس</span></li>
+        <li>Règlement des ventes aux enchères de la plateforme MAZADTN <span style="color:#888; font-family:'NotoArabic',serif;">— لائحة البيوع بالمزاد العلني لمنصة مزاد تونس</span></li>
+        <li>Mandat de validation juridique confié à l'Huissier de Justice <span style="color:#888; font-family:'NotoArabic',serif;">— التفويض بالمصادقة القانونية المُسند إلى العدل المنفذ</span></li>
+        <li>Réglementation tunisienne applicable aux ventes aux enchères <span style="color:#888; font-family:'NotoArabic',serif;">— التشريع التونسي المنطبق على البيوع بالمزاد العلني</span></li>
+      </ul>
+    </div>
+
+    <div class="warn">
+      🔒 Document immuable — Ce procès-verbal numérique est protégé par une signature cryptographique
+      (Ed25519) et une chaîne de hachage SHA-256. Toute altération est détectable et constitue
+      une infraction pénale en droit tunisien.
+    </div>
+    <div class="warn rtl">
+      🔒 وثيقة غير قابلة للتعديل — هذا المحضر الرقمي محميّ بتوقيع تشفيري (Ed25519) وسلسلة تحقّق SHA-256.
+      كل محاولة تلاعب قابلة للكشف وتُعدّ مخالفة يعاقب عليها القانون التونسي.
+    </div>
+  </div>
+
+  <div class="footer">
+    <div class="fr-rule"></div>
+    <div class="legal">Certificat d'authenticité — MazadTN</div>
+    <div class="meta">PV-MAZADTN-2026-000042 — Page 3/3 — 99999999-9999-9999-9999-999999999999</div>
+  </div>
+</div>
+
+</body>
+</html>

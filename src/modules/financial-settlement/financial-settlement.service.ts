@@ -452,15 +452,25 @@ export class FinancialSettlementService {
   }
 
   /**
-   * PHASE 4 — Calcul PUR (sans DB). Modèle TTC : commissions déduites du prix
-   * adjugé, TVA extraite depuis le TTC. L'acheteur paie uniquement le prix adjugé.
+   * PHASE 4 — Calcul PUR (sans DB). L'acheteur paie uniquement le prix adjugé.
+   *
+   * Commission PLATEFORME (MazadTN) — modèle « HT + TVA ajoutée » (2026-08-06) :
+   *   le taux (ex. 5 %) s'applique au prix adjugé et donne la commission **HT** ;
+   *   la TVA (19 %) est ajoutée PAR-DESSUS → Commission TTC = HT × (1 + tva).
+   *   Net vendeur = prix adjugé − Commission TTC − Commission huissier TTC.
+   *   Ex. adj 4320, 5 % : HT = 216 ; TVA = 41,040 ; TTC = 257,040 ; net = 4062,960.
+   *
+   * Commission HUISSIER — reste TTC par définition (types PERCENT_TTC / FIXED_TTC :
+   * le montant EST le TTC), TVA extraite depuis le TTC via splitTtc.
    */
   static compute(input: SettlementInput): SettlementComputation {
     const vatRate = input.vatRate ?? 19;
     const adj = round3(input.adjudicationPrice);
 
-    const platformTtc = round3((adj * Number(input.platformCommissionPercent || 0)) / 100);
-    const platform = splitTtc(platformTtc, vatRate);
+    // Commission plateforme : taux = base HT, TVA ajoutée par-dessus.
+    const platformHt = round3((adj * Number(input.platformCommissionPercent || 0)) / 100);
+    const platformVat = round3((platformHt * vatRate) / 100);
+    const platform = { ttc: round3(platformHt + platformVat), ht: platformHt, vat: platformVat };
 
     let bailiffTtcRaw = 0;
     if (input.bailiffCommissionType === 'PERCENT_TTC') {

@@ -255,6 +255,24 @@ export class GrowthConfigService {
     return this.flag(GROWTH_FLAGS.ML_INFERENCE, false);
   }
 
+  // ── Phase 5 — Temporal Data Instrumentation (TOUS OFF par défaut) ──
+  /** Master historisation temporelle. OFF ⇒ aucune capture/snapshot. */
+  isTemporalCollectionEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.TEMPORAL_ENABLED, false);
+  }
+  /** Capture périodique (scheduler). OFF par défaut. */
+  isTemporalSchedulerEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.TEMPORAL_SCHEDULER, false);
+  }
+  /** Capture event-driven (debounce). OFF par défaut. */
+  isTemporalEventDrivenEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.TEMPORAL_EVENT_DRIVEN, false);
+  }
+  /** Backfill (seulement si événements horodatés). OFF par défaut. */
+  isTemporalBackfillEnabled(): Promise<boolean> {
+    return this.flag(GROWTH_FLAGS.TEMPORAL_BACKFILL, false);
+  }
+
   // ── Comptes internes de test (G2.3) — whitelist configurable (app_settings) ──
   private testersCache: { at: number; list: string[] } | null = null;
   /** Liste blanche des testeurs internes (userIds/emails), depuis `growth.internalTesters`. */
@@ -334,6 +352,15 @@ export class GrowthConfigService {
       [GROWTH_FLAGS.ANALYTICS]: await this.flag(GROWTH_FLAGS.ANALYTICS),
       [GROWTH_FLAGS.SEO]: await this.flag(GROWTH_FLAGS.SEO),
       [GROWTH_FLAGS.AI]: await this.flag(GROWTH_FLAGS.AI),
+      // Phase 4/5/5C — exposés pour la vérification read-after-write de l'opérateur.
+      [GROWTH_FLAGS.ML_ENABLED]: await this.isMlEnabled(),
+      [GROWTH_FLAGS.ML_SHADOW]: await this.isMlShadowEnabled(),
+      [GROWTH_FLAGS.ML_TRAINING]: await this.isMlTrainingEnabled(),
+      [GROWTH_FLAGS.ML_INFERENCE]: await this.isMlInferenceEnabled(),
+      [GROWTH_FLAGS.TEMPORAL_ENABLED]: await this.isTemporalCollectionEnabled(),
+      [GROWTH_FLAGS.TEMPORAL_SCHEDULER]: await this.isTemporalSchedulerEnabled(),
+      [GROWTH_FLAGS.TEMPORAL_EVENT_DRIVEN]: await this.isTemporalEventDrivenEnabled(),
+      [GROWTH_FLAGS.TEMPORAL_BACKFILL]: await this.isTemporalBackfillEnabled(),
     };
   }
 }

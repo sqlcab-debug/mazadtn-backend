@@ -8,6 +8,9 @@ import { UsersModule } from '../users/users.module';
 import { EmailModule } from '../email/email.module';
 import { AuthController } from './auth.controller';
 import { AuthService } from './auth.service';
+// AD (DEV only) — parcours de connexion Active Directory, inerte sans AD_DEV_ENABLED=true.
+import { AdAuthController } from './ad/ad-auth.controller';
+import { AdAuthService } from './ad/ad-auth.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { MfaSecret } from '../security/entities/mfa-secret.entity';
 import { MfaService } from '../security/services/mfa.service';
@@ -37,8 +40,8 @@ import { TurnstileModule } from '../turnstile/turnstile.module';
       }),
     }),
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, MfaService],
+  controllers: [AuthController, AdAuthController],
+  providers: [AuthService, JwtStrategy, MfaService, AdAuthService],
   exports: [AuthService],
 })
 export class AuthModule {}

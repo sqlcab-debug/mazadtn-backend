@@ -239,15 +239,24 @@ export class LegalDocumentService {
 
     try {
       const actorIdentity = await this.loadActorIdentity(dto.generatedBy);
+      // PV 2.0 — civilité : « Maître » est le titre professionnel usuel de l'huissier
+      // de justice (adresse standard, non une donnée inventée) ; « — » pour les autres rôles.
+      const civility = ['bailiff', 'huissier', 'auctioneer'].includes(
+        String(dto.generatedByRole || '').toLowerCase(),
+      )
+        ? 'Maître'
+        : null;
       const pdfInput: PdfDocumentInput = {
         documentNumber,
         documentNumberAr,
+        documentId, // PV 2.0 — UUID du document (certificat d'authenticité)
         actionType: dto.actionType,
         qrToken,
         generatedAt,
         actor: {
           id: dto.generatedBy,
           role: dto.generatedByRole,
+          civility,
           email: dto.generatedByEmail ?? null,
           name: actorIdentity.name,
           officeName: actorIdentity.officeName,
@@ -647,10 +656,13 @@ export class LegalDocumentService {
     }
 
     if (sequenceNum !== null) {
-      const padded = String(sequenceNum).padStart(9, '0');
+      // PV 2.0 — numéro officiel PV-MAZADTN-AAAA-NNNNNN (6 chiffres min, jamais tronqué).
+      // Unicité/atomicité garanties par la séquence PostgreSQL (nextval) → robuste
+      // même en génération simultanée (pas de collision).
+      const padded = String(sequenceNum).padStart(6, '0');
       return {
-        documentNumber: `PV-MZT-${year}-${padded}`,
-        documentNumberAr: `م.إ-مزاد-${year}-${padded}`,
+        documentNumber: `PV-MAZADTN-${year}-${padded}`,
+        documentNumberAr: `م.إ-مزاد تونس-${year}-${padded}`,
         sequenceNum,
       };
     }

@@ -218,7 +218,8 @@ export class BailiffProfileController {
             s.title        AS entity_label
           FROM mazadtn.legal_review_history lrh
           LEFT JOIN mazadtn.sales s ON s.id = lrh.sale_id
-          WHERE lrh.actor_id = $1
+          -- Exclut l'historique des ventes supprimées (soft-delete) du flux d'activité.
+          WHERE lrh.actor_id = $1 AND s.deleted_at IS NULL
         )
         UNION ALL
         (

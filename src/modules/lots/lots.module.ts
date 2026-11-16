@@ -8,9 +8,10 @@ import { Sale } from '../sales/entities/sale.entity';
 import { LotPhoto } from '../lot-photos/entities/lot-photo.entity';
 import { SellerReviewsModule } from '../seller-reviews/seller-reviews.module';
 import { EmailModule } from '../email/email.module';
+import { ContentTranslationModule } from '../content-translation/content-translation.module';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Lot, Category, Sale, LotPhoto]), SellerReviewsModule, EmailModule],
+  imports: [TypeOrmModule.forFeature([Lot, Category, Sale, LotPhoto]), SellerReviewsModule, EmailModule, ContentTranslationModule],
   controllers: [LotsController],
   providers: [LotsService],
   exports: [LotsService],

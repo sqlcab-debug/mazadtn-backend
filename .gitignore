@@ -90,3 +90,7 @@ create_payments_table.sql
 
 # Backups
 /backups/
+
+# Phase 5C-PROD operator real config (secrets/targets) — never commit
+scripts/phase5c-prod/phase5c-prod.config.json
+reports/phase5c-prod/

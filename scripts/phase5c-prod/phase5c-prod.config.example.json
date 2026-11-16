@@ -1,0 +1,28 @@
+{
+  "awsAccount": "814383264208",
+  "region": "eu-west-3",
+  "ecsCluster": "mazadtn-prod",
+  "ecsService": "mazadtn-prod-backend",
+  "rdsIdentifier": "mazadtn-prod-postgres",
+  "schedulerIntervalMs": 1800000,
+  "heartbeatTimeoutMs": 900000,
+  "metricPollMs": 300000,
+  "soakRequiredMs": 21600000,
+  "flagBackend": {
+    "type": "admin-api",
+    "baseUrl": "https://api.mazadtn.com/api",
+    "readPath": "/admin/growth/flags",
+    "writePath": "/admin/growth/flags",
+    "timeoutMs": 10000,
+    "retries": 2,
+    "tokenEnvVar": "PHASE5C_ADMIN_TOKEN"
+  },
+  "safety": {
+    "apiLatencyFactor": 2.0,
+    "dbCpuMaxPct": 85,
+    "connUtilMaxPct": 85,
+    "cycleDurationRatio": 0.5,
+    "driftMsMax": 300000,
+    "maxConsecutiveFailures": 3
+  }
+}

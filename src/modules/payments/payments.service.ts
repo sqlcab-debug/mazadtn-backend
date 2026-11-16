@@ -13,7 +13,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { emitGrowth } from '../../common/growth-events';
 import { isReserveMet } from '../../common/reserve.util';
 import { addBusinessDays, PAYMENT_DEADLINE_BUSINESS_DAYS } from '../../common/business-days.util';
-import { buildBuyerAvisHtml, buildAvisQrDataUri, type AvisBanking } from '../../common/buyer-avis.template';
+import { buildBuyerAvisHtml, buildAvisQrDataUri, buildBuyerInvoiceHtml, buildBuyerInvoiceQrDataUri, type AvisBanking, type BuyerInvoiceGroup, type BuyerCompany } from '../../common/buyer-avis.template';
 import { isRelanceDue, isPaymentDefaulted, canAutoSuspendRole, RELANCE_OFFSETS_DAYS, PAYMENT_DEFAULT_GRACE_DAYS } from '../../common/dunning.util';
 import { randomInt } from 'crypto';
 
@@ -42,10 +42,11 @@ export function generatePickupCode(): string {
  */
 export function buildInvoiceNumber(lot: any): string {
   const year = new Date().getFullYear();
-  // Référence COURTE (facilite la saisie du virement) : 8 premiers caractères de
-  // l'UUID du lot (hex) — unicité pratiquement garantie (4 milliards de combinaisons),
-  // tout en restant réconciliable (l'admin retrouve le lot par ce préfixe).
-  const lotIdHex = String(lot?.id ?? '').replace(/-/g, '').toUpperCase().slice(0, 8);
+  // F0.8J — UUID COMPLET du lot (hex) : garantit l'unicité GLOBALE inter-ventes de ce
+  // numéro de facture de REPLI (filet de sécurité ; colonne invoice_number UNIQUE).
+  // La référence COURTE destinée au virement est gérée séparément (AP-/PRO- côté
+  // acquittement, basées sur payment.id/userId) — ne pas tronquer ici.
+  const lotIdHex = String(lot?.id ?? '').replace(/-/g, '').toUpperCase();
   const lotNumber = lot?.lot_number ?? lot?.lotNumber ?? null;
   const readable =
     lotNumber != null && String(lotNumber).trim() !== '' ? `${lotNumber}-` : '';
@@ -440,6 +441,19 @@ export class PaymentsService {
   }
 
   /**
+   * Paiement EN LIGNE (carte / PSP) — gaté par env `ONLINE_PAYMENT_ENABLED`.
+   * DÉFAUT OFF : tant que l'intégration bancaire (autorisations + API de paiement)
+   * n'est pas en place, l'acheteur NE PEUT PAS payer en ligne. Aucun passage
+   * automatique à « payé », aucun code de retrait émis via ce canal.
+   * Seul le paiement MANUEL (virement bancaire sur le RIB, confirmé par un
+   * administrateur via markAsPaid) est autorisé. Réversible : passer
+   * ONLINE_PAYMENT_ENABLED=true une fois le PSP réel intégré et autorisé.
+   */
+  private onlinePaymentEnabled(): boolean {
+    return String(process.env.ONLINE_PAYMENT_ENABLED || '').toLowerCase() === 'true';
+  }
+
+  /**
    * Au passage à 'paid' : prépare (une seule fois) le code de retrait + le statut livraison
    * sur l'objet payment (NON persisté ici — l'appelant sauvegarde). Retourne le code généré
    * (pour l'e-mail après save) ou null si désactivé / déjà présent.
@@ -457,15 +471,40 @@ export class PaymentsService {
   /** Envoi best-effort du code de retrait à l'acheteur (après persistance). */
   private sendPickupCode(payment: Payment, code: string | null): void {
     if (!code || !payment.winnerEmail) return;
-    this.emailService
-      .sendPickupCodeEmail({
+    void (async () => {
+      // Coordonnées du vendeur (pour convenir du retrait) — jointure lots → sellers → users.
+      // NB : payments.lot_id est TEXT et lots.id est UUID → cast obligatoire (l.id::text).
+      let seller: any = null;
+      try {
+        const rows = await this.dataSource.query(
+          `SELECT u.email AS email,
+                  COALESCE(NULLIF(TRIM(u.phone_mobile), ''), NULLIF(TRIM(u.phone), '')) AS phone,
+                  COALESCE(NULLIF(TRIM(s.address), ''), NULLIF(TRIM(u.postal_address), '')) AS address,
+                  COALESCE(NULLIF(TRIM(s.company_name), ''), NULLIF(TRIM(s.display_name), ''),
+                           NULLIF(TRIM(CONCAT_WS(' ', u.first_name, u.last_name)), ''), u.email) AS name
+             FROM mazadtn.lots l
+             JOIN mazadtn.sellers s ON s.id = l.seller_id
+             LEFT JOIN mazadtn.users u ON u.id = s.user_id
+            WHERE l.id::text = $1
+            LIMIT 1`,
+          [payment.lotId],
+        );
+        seller = rows?.[0] || null;
+      } catch (e: any) {
+        this.logger.warn(`Pickup seller lookup failed: ${e?.message}`);
+      }
+      await this.emailService.sendPickupCodeEmail({
         email: payment.winnerEmail,
         name: payment.winnerName || payment.winnerEmail,
         lotTitle: payment.lotTitle || 'votre lot',
         lotNumber: payment.lotNumber || null,
         code,
-      })
-      .catch((err) => this.logger.error(`Pickup code email failed: ${err?.message}`));
+        sellerName: seller?.name || null,
+        sellerEmail: seller?.email || null,
+        sellerPhone: seller?.phone || null,
+        sellerAddress: seller?.address || null,
+      });
+    })().catch((err) => this.logger.error(`Pickup code email failed: ${err?.message}`));
   }
 
   async processPayment(
@@ -474,6 +513,19 @@ export class PaymentsService {
     dto: { paymentMethod: string; transactionRef?: string; notes?: string },
   ): Promise<Payment> {
     const payment = await this.findOneForUser(id, userId);
+
+    // SÉCURITÉ (2026-08-05) : paiement en ligne DÉSACTIVÉ tant que le PSP bancaire
+    // n'est pas intégré. On refuse toute auto-validation par l'acheteur (sinon un
+    // simple formulaire de carte marquerait le lot « payé » et émettrait un code de
+    // retrait SANS encaissement réel). Seul le virement manuel + confirmation admin
+    // (markAsPaid) est autorisé.
+    if (!this.onlinePaymentEnabled()) {
+      throw new BadRequestException({
+        error: 'ONLINE_PAYMENT_DISABLED',
+        message:
+          "Le paiement en ligne n'est pas disponible pour le moment. Veuillez régler votre lot par VIREMENT BANCAIRE sur le RIB indiqué dans votre e-mail d'acquisition. Votre paiement sera confirmé par notre équipe dès réception du virement, puis votre code de retrait vous sera transmis.",
+      });
+    }
 
     if (payment.status === 'paid') {
       throw new ForbiddenException('Ce paiement a déjà été effectué');
@@ -604,7 +656,8 @@ export class PaymentsService {
       this.logger.warn(`[Relance] résolution config bancaire échouée: ${e?.message}`);
     }
 
-    const result = await this.emailService.sendPaymentReminderEmail(payment, banking);
+    const buyerCompany = await this.resolveBuyerCompany(payment.winnerUserId);
+    const result = await this.emailService.sendPaymentReminderEmail(payment, banking, buyerCompany);
 
     if (result.success) {
       payment.relanceCount   = (payment.relanceCount || 0) + 1;
@@ -679,10 +732,247 @@ export class PaymentsService {
       this.logger.warn(`[avis-pdf] résolution config bancaire échouée: ${e?.message}`);
     }
     const qrDataUri = await buildAvisQrDataUri(payment);
-    const html = buildBuyerAvisHtml(payment, banking, { qrDataUri });
+    const buyerCompany = await this.resolveBuyerCompany(payment.winnerUserId);
+    const html = buildBuyerAvisHtml(payment, banking, { qrDataUri, buyerCompany });
     const buffer = await this.renderHtmlToPdf(html);
     const no = payment.invoiceNumber || `AP-${String(payment.id).slice(0, 8).toUpperCase()}`;
     return { buffer, filename: `bordereau-${no}.pdf` };
+  }
+
+  // ── Facture acheteur GROUPÉE (multi-lots, modèle courtier, TVA sur commission) ──
+
+  /**
+   * Identité SOCIÉTÉ de l'acheteur : si l'acheteur (winner_user_id) possède un profil
+   * vendeur professionnel avec raison sociale, la facture/bordereau est établi au nom
+   * de la société (raison sociale + Matricule Fiscal + adresse). Sinon null → nom perso.
+   */
+  private async resolveBuyerCompany(userId?: string | null): Promise<BuyerCompany | null> {
+    if (!userId || !this.dataSource) return null;
+    try {
+      const rows = await this.dataSource.query(
+        `SELECT company_name, tax_id, address
+           FROM mazadtn.sellers
+          WHERE user_id = $1 AND COALESCE(company_name, '') <> ''
+          LIMIT 1`,
+        [userId],
+      );
+      const r = rows?.[0];
+      if (!r?.company_name) return null;
+      return { name: String(r.company_name), taxId: r.tax_id ?? null, address: r.address ?? null };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Résout la config bancaire ACTIVE (best-effort, non bloquant). */
+  private async resolveBankingOrNull(): Promise<AvisBanking | null> {
+    try {
+      const cfg = await this.bankingConfig?.resolveActiveOrNull?.();
+      if (!cfg) return null;
+      return {
+        beneficiaryName: (cfg as any).beneficiaryName ?? null,
+        bankName: (cfg as any).bankName ?? null,
+        iban: (cfg as any).iban ?? null,
+        bankBranch: (cfg as any).bankBranch ?? null,
+      };
+    } catch (e: any) {
+      this.logger.warn(`[facture] résolution config bancaire échouée: ${e?.message}`);
+      return null;
+    }
+  }
+
+  /**
+   * Construit la facture acheteur GROUPÉE d'un acheteur (tous ses lots) :
+   *  - s'il a des lots NON réglés (pending/overdue) → facture PROFORMA de ces lots ;
+   *  - sinon (tous réglés) → facture ACQUITTÉE de ses lots payés.
+   * Numéro : buyer_invoice_number s'il existe (posé à l'acquittement), sinon
+   * référence proforma déterministe PRO-<8 hex de l'userId>.
+   */
+  async getBuyerInvoiceGroup(
+    userId: string,
+  ): Promise<{ group: BuyerInvoiceGroup; payments: Payment[] } | null> {
+    const all = await this.paymentsRepo.find({
+      where: { winnerUserId: userId },
+      order: { createdAt: 'ASC' },
+    });
+    if (!all.length) return null;
+    const unpaid = all.filter((p) => p.status === 'pending' || p.status === 'overdue');
+    const scope = unpaid.length ? unpaid : all.filter((p) => p.status === 'paid');
+    if (!scope.length) return null;
+    const isPaid = unpaid.length === 0;
+    const first = scope[0];
+    const grouped = scope.find((p) => p.buyerInvoiceNumber)?.buyerInvoiceNumber || null;
+    const proformaRef = `PRO-${String(userId).replace(/-/g, '').toUpperCase().slice(0, 8)}`;
+    const deadlines = scope.map((p) => p.paymentDeadline).filter(Boolean) as Date[];
+    const deadline = deadlines.length
+      ? deadlines.sort((a, b) => new Date(a).getTime() - new Date(b).getTime())[0]
+      : null;
+    const paidDates = scope.map((p) => p.paidAt).filter(Boolean) as Date[];
+    const buyerCompany = await this.resolveBuyerCompany(userId);
+    const group: BuyerInvoiceGroup = {
+      invoiceNumber: grouped || proformaRef,
+      buyerName: first.winnerName || null,
+      buyerEmail: first.winnerEmail || null,
+      buyerCompany,
+      isPaid,
+      issuedAt: first.createdAt || null,
+      paidAt: paidDates.length
+        ? paidDates.sort((a, b) => new Date(b).getTime() - new Date(a).getTime())[0]
+        : null,
+      deadline,
+      lots: scope.map((p) => ({
+        lotNumber: p.lotNumber ?? null,
+        lotTitle: p.lotTitle ?? null,
+        adjudicationPrice: Number(p.adjudicationPrice || 0),
+        pickupCode: p.pickupCode ?? null,
+      })),
+    };
+    return { group, payments: scope };
+  }
+
+  /** PDF de la facture acheteur groupée pour l'acheteur connecté. */
+  async buildBuyerInvoicePdf(userId: string): Promise<{ buffer: Buffer; filename: string }> {
+    const data = await this.getBuyerInvoiceGroup(userId);
+    if (!data) throw new NotFoundException('Aucun lot à facturer');
+    const banking = await this.resolveBankingOrNull();
+    const qrDataUri = await buildBuyerInvoiceQrDataUri();
+    const html = buildBuyerInvoiceHtml(data.group, banking, { qrDataUri });
+    const buffer = await this.renderHtmlToPdf(html);
+    return { buffer, filename: `facture-${data.group.invoiceNumber}.pdf` };
+  }
+
+  /**
+   * Admin — regroupe les paiements NON réglés (pending/overdue) par acheteur, pour la
+   * validation « facture entière en 1 clic ». Un item = un acheteur + ses lots + total.
+   */
+  async getBuyerInvoiceSummaries(): Promise<
+    Array<{
+      winnerUserId: string;
+      winnerName: string | null;
+      winnerEmail: string | null;
+      count: number;
+      total: number;
+      lots: Array<{
+        id: string;
+        lotNumber: string | null;
+        lotTitle: string | null;
+        adjudicationPrice: number;
+        status: string;
+      }>;
+    }>
+  > {
+    const rows = await this.paymentsRepo.find({
+      where: [
+        { status: 'pending' as PaymentStatus },
+        { status: 'overdue' as PaymentStatus },
+      ],
+      order: { createdAt: 'ASC' },
+    });
+    const byBuyer = new Map<string, any>();
+    for (const p of rows) {
+      if (!p.winnerUserId) continue;
+      if (!byBuyer.has(p.winnerUserId)) {
+        byBuyer.set(p.winnerUserId, {
+          winnerUserId: p.winnerUserId,
+          winnerName: p.winnerName || null,
+          winnerEmail: p.winnerEmail || null,
+          count: 0,
+          total: 0,
+          lots: [],
+        });
+      }
+      const g = byBuyer.get(p.winnerUserId);
+      g.count += 1;
+      g.total += Number(p.adjudicationPrice || 0);
+      g.lots.push({
+        id: p.id,
+        lotNumber: p.lotNumber || null,
+        lotTitle: p.lotTitle || null,
+        adjudicationPrice: Number(p.adjudicationPrice || 0),
+        status: p.status,
+      });
+    }
+    return Array.from(byBuyer.values()).sort((a, b) => b.total - a.total);
+  }
+
+  /**
+   * Admin — VALIDE en 1 clic le paiement de TOUS les lots non réglés d'un acheteur.
+   * Transaction : assigne UN numéro de facture groupé (AP-AAAA-NNNNN), passe chaque
+   * lot à 'paid' + prépare le code de retrait ; puis (hors transaction) envoie UNE
+   * facture acquittée par e-mail avec le PDF en pièce jointe. Idempotent par lot.
+   */
+  async payBuyerInvoice(
+    userId: string,
+    dto: { paymentMethod?: string; notes?: string },
+  ): Promise<{ invoiceNumber: string; count: number; total: number }> {
+    const result = await this.dataSource.transaction(async (manager) => {
+      const repo = manager.getRepository(Payment);
+      const scope = await repo.find({
+        where: [
+          { winnerUserId: userId, status: 'pending' as PaymentStatus },
+          { winnerUserId: userId, status: 'overdue' as PaymentStatus },
+        ],
+        order: { createdAt: 'ASC' },
+      });
+      if (!scope.length) {
+        throw new BadRequestException('Aucun lot non réglé pour cet acheteur');
+      }
+      // Réutilise un numéro groupé déjà posé, sinon en génère un nouveau (série AP).
+      let invoiceNumber =
+        scope.find((p) => p.buyerInvoiceNumber)?.buyerInvoiceNumber || null;
+      if (!invoiceNumber) {
+        invoiceNumber = this.avisNumberingEnabled()
+          ? await this.nextInvoiceNumber(manager, 'AP')
+          : `AP-${new Date().getFullYear()}-${String(userId).replace(/-/g, '').toUpperCase().slice(0, 8)}`;
+      }
+      const now = new Date();
+      let total = 0;
+      for (const p of scope) {
+        p.status = 'paid';
+        p.paidAt = now;
+        p.paymentMethod = dto.paymentMethod || p.paymentMethod || 'virement';
+        if (dto.notes) p.notes = dto.notes;
+        p.buyerInvoiceNumber = invoiceNumber;
+        this.preparePickupOnPaid(p); // génère le code de retrait (si activé) sur l'objet
+        total += Number(p.adjudicationPrice || 0);
+      }
+      await repo.save(scope);
+      return { invoiceNumber, count: scope.length, total, paymentsSnapshot: scope };
+    });
+
+    // Hors transaction : événements Growth + e-mail facture acquittée (PDF joint).
+    const paid = (result as any).paymentsSnapshot as Payment[];
+    for (const p of paid) {
+      emitGrowth(
+        this.eventEmitter,
+        'payment.completed',
+        { paymentId: p.id, lotId: p.lotId, winnerUserId: p.winnerUserId, totalAmount: Number(p.totalAmount), via: 'admin-group' },
+        p.winnerUserId ?? null,
+      );
+    }
+    this.sendBuyerInvoiceAcquittee(userId).catch((err) =>
+      this.logger.error(`Envoi facture acquittée échoué (${userId}): ${err?.message}`),
+    );
+
+    return { invoiceNumber: result.invoiceNumber, count: result.count, total: result.total };
+  }
+
+  /** Envoi best-effort de la facture acquittée groupée (PDF joint) à l'acheteur. */
+  private async sendBuyerInvoiceAcquittee(userId: string): Promise<void> {
+    const data = await this.getBuyerInvoiceGroup(userId);
+    if (!data || !data.group.buyerEmail) return;
+    const banking = await this.resolveBankingOrNull();
+    const qrDataUri = await buildBuyerInvoiceQrDataUri();
+    const html = buildBuyerInvoiceHtml(data.group, banking, { qrDataUri });
+    const pdf = await this.renderHtmlToPdf(html).catch(() => null);
+    await this.emailService.send({
+      to: data.group.buyerEmail,
+      subject: `Facture acquittée ${data.group.invoiceNumber} — ${data.group.lots.length} lot(s) | MazadTN`,
+      html,
+      ...(pdf
+        ? { attachments: [{ filename: `facture-${data.group.invoiceNumber}.pdf`, content: pdf, contentType: 'application/pdf' }] }
+        : {}),
+    });
   }
 
   /** HTML → PDF : Puppeteer (Chromium, fidèle) ; repli pdfkit (texte) si indisponible. */

@@ -14,8 +14,38 @@ export class Sale {
   @Column({ type: 'text', nullable: true })
   description?: string | null;
 
+  // ── PHASE 8B-1 : variantes multilingues ADDITIVES (présentationnelles).
+  // `title`/`description` restent le CONTENU CANONIQUE (FR). Nullable → fallback
+  // COALESCE(title_ar, title). JAMAIS ajoutées à buildSaleSnapshot ni à aucun
+  // snapshot signé/haché (sale_versions reste inchangé). ──
+  @Column({ type: 'varchar', length: 200, name: 'title_ar', nullable: true })
+  titleAr?: string | null;
+
+  @Column({ type: 'varchar', length: 200, name: 'title_en', nullable: true })
+  titleEn?: string | null;
+
+  @Column({ type: 'text', name: 'description_ar', nullable: true })
+  descriptionAr?: string | null;
+
+  @Column({ type: 'text', name: 'description_en', nullable: true })
+  descriptionEn?: string | null;
+
   @Column({ type: 'varchar', length: 180, name: 'seller_name', nullable: true })
   sellerName?: string | null;
+
+  // Vendeur rattaché à la vente (sellers.id) — renseigné quand un superviseur/admin
+  // crée la vente POUR un vendeur choisi. Permet aux lots d'hériter du vendeur par défaut.
+  @Column({ type: 'uuid', name: 'seller_id', nullable: true })
+  sellerId?: string | null;
+
+  // Override de commission au niveau VENTE (admin/superviseur) : si activé, le taux
+  // `commissionOverridePercent` est appliqué/gelé sur TOUS les lots de la vente à la
+  // publication (au lieu du taux par catégorie de chaque lot).
+  @Column({ type: 'boolean', name: 'commission_override_enabled', default: false })
+  commissionOverrideEnabled: boolean;
+
+  @Column({ type: 'numeric', precision: 6, scale: 3, name: 'commission_override_percent', nullable: true })
+  commissionOverridePercent?: string | null;
 
   @Column({ type: 'varchar', length: 30, default: 'draft' })
   status: string;

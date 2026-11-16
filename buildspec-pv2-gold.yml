@@ -1,0 +1,42 @@
+version: 0.2
+
+# PV 2.0 GOLD - Build image backend AUTO-SUFFISANTE (sans patch runtime).
+# Compile complete via Dockerfile standard (dist frais + postbuild copy-assets).
+# NE DEPLOIE RIEN : build + check boot + push ECR uniquement.
+# Validations riches (templates / Chromium / verify) => faites par ECS one-shot.
+# Tag immuable : pv2-gold-nopatch-<date>-<sha>. SRC_SHA en env override.
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+    SRC_SHA: "nogit"
+
+phases:
+  pre_build:
+    commands:
+      - 'echo === PV2 GOLD pre_build ==='
+      - 'export ECR=$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO'
+      - 'export TAG=pv2-gold-nopatch-$(date +%Y%m%d-%H%M%S)-$SRC_SHA'
+      - 'echo Image cible $ECR:$TAG SOURCE_COMMIT=$SRC_SHA'
+      - 'aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com'
+  build:
+    commands:
+      - 'echo === docker build ==='
+      - 'docker build --build-arg SOURCE_COMMIT=$SRC_SHA -t $ECR:$TAG .'
+      - 'echo === check boot dist/main.js ==='
+      - 'docker run --rm --entrypoint sh $ECR:$TAG -c "test -f dist/main.js && echo BOOT_OK || exit 1"'
+      - 'echo === check templates + verify page compiles ==='
+      - 'docker run --rm --entrypoint sh $ECR:$TAG -c "test -f dist/modules/legal-documents/templates/pv-bilingual.template.html && test -f dist/modules/legal-documents/legal-verification-page.js && echo ASSETS_OK || exit 1"'
+  post_build:
+    commands:
+      - 'echo === push ECR ==='
+      - 'docker push $ECR:$TAG'
+      - 'export DIGEST=$(aws ecr describe-images --repository-name $REPO --image-ids imageTag=$TAG --query imageDetails[0].imageDigest --output text)'
+      - 'echo TAG=$TAG'
+      - 'echo DIGEST=$DIGEST'
+      - 'printf "%s\n%s\n%s\n" $TAG $DIGEST $SRC_SHA > /tmp/pv2-built.txt'
+      - 'aws s3 cp /tmp/pv2-built.txt s3://$BUILD_BUCKET/pv2-built.txt'
+      - 'echo === DONE no-deploy tag=$TAG ==='

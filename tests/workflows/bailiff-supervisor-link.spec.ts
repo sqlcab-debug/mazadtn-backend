@@ -47,7 +47,7 @@ function makeService(
       return s;
     }),
   };
-  const svc = new SalesService(repo, ds);
+  const svc = new SalesService(repo, {} as any, ds);
   return { svc, ds, repo, queries, saved };
 }
 

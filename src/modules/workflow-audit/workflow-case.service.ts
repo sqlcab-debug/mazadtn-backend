@@ -70,11 +70,26 @@ export class WorkflowCaseService {
     const lim = Math.min(Math.max(Number(limit) || 20, 1), 50);
     const params: any[] = [roles];
     let where = `LOWER(role) = ANY($1) AND LOWER(COALESCE(status,'active')) IN ('active','')`;
-    if (search && String(search).trim()) { params.push(`%${String(search).trim().toLowerCase()}%`); where += ` AND LOWER(email) LIKE $${params.length}`; }
+    if (search && String(search).trim()) {
+      params.push(`%${String(search).trim().toLowerCase()}%`);
+      // Recherche par NOM ou e-mail.
+      where += ` AND (LOWER(email) LIKE $${params.length} OR LOWER(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')) LIKE $${params.length})`;
+    }
     params.push(lim);
     const rows = await this.q(
-      `SELECT id, email, LOWER(role) role FROM mazadtn.users WHERE ${where} ORDER BY email ASC LIMIT $${params.length}`, params);
-    return { ownerType: type, assignable: true, items: rows.map((r: any) => ({ id: r.id, email: maskEmail(r.email), role: r.role })) };
+      `SELECT id, email, first_name, last_name, LOWER(role) role FROM mazadtn.users WHERE ${where}
+       ORDER BY COALESCE(NULLIF(TRIM(COALESCE(first_name,'') || ' ' || COALESCE(last_name,'')), ''), email) ASC
+       LIMIT $${params.length}`, params);
+    return {
+      ownerType: type, assignable: true,
+      items: rows.map((r: any) => ({
+        id: r.id,
+        // Nom affiché (repli e-mail masqué si le nom est vide).
+        name: [r.first_name, r.last_name].filter(Boolean).join(' ').trim() || maskEmail(r.email),
+        email: maskEmail(r.email),
+        role: r.role,
+      })),
+    };
   }
 
   /**

@@ -7,8 +7,10 @@ import {
   Get,
   Param,
   Req,
+  Res,
   UseGuards,
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { RolesGuard } from '../security/guards/roles.guard';
 import { Roles, UserRole } from '../security/decorators/roles.decorator';
@@ -35,6 +37,39 @@ export class SellerSettlementController {
       generatedAt: d.generatedAt,
       totals: (d.payload as any)?.totals ?? null,
     }));
+  }
+
+  /**
+   * Ventes du vendeur ayant un règlement LOCKED (décomptes de versement disponibles).
+   * Un item = une vente téléchargeable en PDF via `/seller/settlements/:saleId/pdf`.
+   */
+  @Get('sales')
+  async sales(@Req() req: any) {
+    return this.service.listSellerSales(req.user?.sub);
+  }
+
+  /** PDF du décompte de versement d'une vente (net = adjugé − commission − TVA − huissier). */
+  @Get(':saleId/pdf')
+  async pdf(@Param('saleId') saleId: string, @Req() req: any, @Res() res: Response) {
+    const out = await this.service.buildSellerDecomptePdf(saleId, req.user?.sub);
+    if (!out) {
+      res.status(404).json({ available: false, message: 'Aucun décompte pour cette vente.' });
+      return;
+    }
+    await this.service.recordAudit({
+      event: 'viewed',
+      saleId,
+      sellerId: req.user?.sub ?? null,
+      performedBy: req.user?.sub ?? null,
+      performedByRole: 'seller',
+      source: 'decompte-pdf',
+    });
+    res.set({
+      'Content-Type': 'application/pdf',
+      'Content-Disposition': `attachment; filename="${out.filename}"`,
+      'Content-Length': String(out.buffer.length),
+    });
+    res.end(out.buffer);
   }
 
   /**

@@ -183,22 +183,31 @@ export class WorkflowAuditService {
     const where: string[] = [];
     const params: any[] = [];
     const add = (col: string, val?: string) => { if (val) { params.push(val); where.push(`${col}=$${params.length}`); } };
-    add('run_id', f.runId);
-    add('severity', f.severity);
-    add('rule_code', f.ruleCode);
-    add('owner', f.owner);
-    add('status', f.status);
-    add('sale_id', f.saleId);
-    if (f.space) { params.push(`%${f.space}%`); where.push(`space LIKE $${params.length}`); }
+    add('fnd.run_id', f.runId);
+    add('fnd.severity', f.severity);
+    add('fnd.rule_code', f.ruleCode);
+    add('fnd.owner', f.owner);
+    add('fnd.status', f.status);
+    add('fnd.sale_id', f.saleId);
+    if (f.space) { params.push(`%${f.space}%`); where.push(`fnd.space LIKE $${params.length}`); }
     const clause = where.length ? `WHERE ${where.join(' AND ')}` : '';
     params.push(limit); const lp = params.length;
     params.push(offset); const op = params.length;
+    // Enrichissement LISIBLE : titre + n° de la vente (parente), + titre/n° du lot
+    // quand l'entité EST un lot → l'anomalie devient exploitable (plus d'UUID nu).
     const rows = await this.q(
-      `SELECT id, run_id, rule_code, severity, space, entity_type, entity_id, sale_id,
-              current_state, expected_state, explanation, owner, correction_mode,
-              legal_impact, financial_impact, status, fingerprint, created_at
-       FROM mazadtn.workflow_audit_findings ${clause}
-       ORDER BY created_at DESC LIMIT $${lp} OFFSET $${op}`,
+      `SELECT fnd.id, fnd.run_id, fnd.rule_code, fnd.severity, fnd.space, fnd.entity_type,
+              fnd.entity_id, fnd.sale_id, fnd.current_state, fnd.expected_state, fnd.explanation,
+              fnd.owner, fnd.correction_mode, fnd.legal_impact, fnd.financial_impact,
+              fnd.status, fnd.fingerprint, fnd.created_at,
+              s.title AS sale_title, sr.sale_number AS sale_number,
+              el.title AS entity_lot_title, el.lot_number AS entity_lot_number
+       FROM mazadtn.workflow_audit_findings fnd
+       LEFT JOIN mazadtn.sales s            ON s.id = fnd.sale_id
+       LEFT JOIN mazadtn.sale_references sr  ON sr.sale_id = fnd.sale_id
+       LEFT JOIN mazadtn.lots el            ON fnd.entity_type = 'LOT' AND el.id::text = fnd.entity_id
+       ${clause}
+       ORDER BY fnd.created_at DESC LIMIT $${lp} OFFSET $${op}`,
       params,
     );
     return { limit, offset, items: rows };

@@ -1,11 +1,19 @@
-import { S3Client, PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
+import { PutObjectCommand, DeleteObjectCommand } from '@aws-sdk/client-s3';
 import * as path from 'path';
+import { makeS3Client } from '../../common/aws/s3-client';
 
 const REGION = process.env.AWS_REGION || 'eu-west-3';
 const BUCKET = process.env.S3_UPLOADS_BUCKET || 'mazadtn-prod-uploads';
 const S3_BASE_URL = `https://${BUCKET}.s3.${REGION}.amazonaws.com`;
+// URL PUBLIQUE des objets : domaine média maison (CloudFront→S3) par défaut, afin
+// de ne pas exposer cloud/région/bucket. Repli sur l'URL S3 directe si l'env force
+// `MEDIA_BASE_URL=`vide (rollback). `media.mazadtn.com/<clé>` == même objet S3.
+const PUBLIC_BASE_URL =
+  process.env.MEDIA_BASE_URL === ''
+    ? S3_BASE_URL
+    : process.env.MEDIA_BASE_URL || 'https://media.mazadtn.com';
 
-const s3 = new S3Client({ region: REGION });
+const s3 = makeS3Client(REGION);
 
 /**
  * Upload a buffer to S3 and return the public URL.
@@ -27,7 +35,7 @@ export async function uploadToS3(
       CacheControl: 'public, max-age=31536000',
     }),
   );
-  return `${S3_BASE_URL}/${s3Key}`;
+  return `${PUBLIC_BASE_URL}/${s3Key}`;
 }
 
 /**
@@ -36,9 +44,11 @@ export async function uploadToS3(
 export async function deleteFromS3(urlOrKey: string): Promise<void> {
   let key = urlOrKey;
   if (urlOrKey.startsWith('http')) {
-    // Extract key from URL: https://bucket.s3.region.amazonaws.com/KEY
-    const match = urlOrKey.match(/amazonaws\.com\/(.+)$/);
-    if (match) key = match[1];
+    // Extraire la clé quel que soit l'hôte : S3 direct
+    // (https://bucket.s3.region.amazonaws.com/KEY) OU domaine média
+    // (https://media.mazadtn.com/KEY) → on prend tout ce qui suit le 1er « / » du path.
+    const m = urlOrKey.match(/^https?:\/\/[^/]+\/(.+)$/);
+    if (m) key = m[1];
   }
   try {
     await s3.send(new DeleteObjectCommand({ Bucket: BUCKET, Key: key }));

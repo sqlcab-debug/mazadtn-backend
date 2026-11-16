@@ -4,6 +4,7 @@ import { AppModule } from './app.module';
 import { join } from 'path';
 import * as express from 'express';
 import { securityConfig, validateSecurityConfig } from './config/security.config';
+import { RedisIoAdapter } from './websocket/redis-io.adapter';
 
 // Optional packages — loaded gracefully if available
 let helmet: any;
@@ -130,6 +131,31 @@ async function bootstrap() {
       transformOptions: { enableImplicitConversion: true },
     }),
   );
+
+  // ---------------------------------------------------------------------------
+  // WebSocket scaling — adaptateur Socket.IO Redis (GATÉ)
+  // ---------------------------------------------------------------------------
+  // Activé UNIQUEMENT si WS_REDIS_URL est défini → permet de faire tourner le
+  // backend sur plusieurs tâches ECS sans casser les enchères temps réel.
+  // Sans la variable : adaptateur in-memory par défaut (comportement historique,
+  // mono-instance). Si Redis est injoignable : repli in-memory (la dispo prime).
+  const wsRedisUrl = process.env.WS_REDIS_URL;
+  if (wsRedisUrl) {
+    const redisAdapter = new RedisIoAdapter(app);
+    try {
+      await redisAdapter.connectToRedis(wsRedisUrl);
+      app.useWebSocketAdapter(redisAdapter);
+      console.log('[WS] Adaptateur Redis ACTIF — scaling horizontal WebSocket activé');
+    } catch (e: any) {
+      console.error(
+        `[WS] Connexion Redis échouée (${e?.message}) → repli adaptateur in-memory (mono-instance)`,
+      );
+    }
+  } else {
+    console.log(
+      '[WS] Adaptateur in-memory (mono-instance). Définir WS_REDIS_URL pour le scaling horizontal.',
+    );
+  }
 
   // ---------------------------------------------------------------------------
   // Start server

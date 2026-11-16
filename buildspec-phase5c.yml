@@ -1,0 +1,53 @@
+version: 0.2
+
+# PHASE 5C-PROD — Build image backend AUTO-SUFFISANTE (Dockerfile standard, dist frais).
+# NO-DEPLOY : build + boot check + Phase5C module checks + push ECR + candidate-specific evidence.
+# Toutes les capacités Phase 5C restent OFF au runtime (flags absents => flag(key,false)).
+#
+# IDENTITÉ FAIL-CLOSED (remédiation A2) :
+#   CANDIDATE_TAG et SOURCE_MANIFEST_SHA256 sont OBLIGATOIRES (via --environment-variables-override).
+#   AUCUN défaut. AUCUNE dérivation d'identité depuis l'horloge. Build échoue AVANT docker si invalide.
+#   TAG = CANDIDATE_TAG uniquement après validation stricte (pattern + liaison au manifest).
+#   Digest capturé FAIL-CLOSED depuis `docker inspect` (pas d'appel ecr:DescribeImages).
+
+env:
+  variables:
+    AWS_REGION: "eu-west-3"
+    ACCOUNT: "814383264208"
+    REPO: "mazadtn/prod/backend"
+    BUILD_BUCKET: "mazadtn-build-temp-814383264208"
+    # CANDIDATE_TAG            : OBLIGATOIRE (aucun défaut) — ex: phase5c-YYYYMMDD-<first12_manifest>
+    # SOURCE_MANIFEST_SHA256   : OBLIGATOIRE (aucun défaut) — ^[0-9a-f]{64}$
+
+phases:
+  pre_build:
+    commands:
+      - 'echo "=== PHASE5C pre_build identity fail-closed ==="'
+      - 'bash scripts/phase5c-build/assert-identity.sh'
+      - 'export TAG="$CANDIDATE_TAG"'
+      - 'export ECR=$ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com/$REPO'
+      - 'echo "Image cible $ECR:$TAG manifest=$SOURCE_MANIFEST_SHA256"'
+      - 'aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $ACCOUNT.dkr.ecr.$AWS_REGION.amazonaws.com'
+  build:
+    commands:
+      - 'echo === docker build ==='
+      - 'docker build --build-arg SOURCE_COMMIT=$SOURCE_MANIFEST_SHA256 -t $ECR:$TAG .'
+      - 'echo === check boot dist/main.js ==='
+      - 'docker run --rm --entrypoint sh $ECR:$TAG -c "test -f dist/main.js && echo BOOT_OK || exit 1"'
+      - 'echo === check Phase 5C modules compiled ==='
+      - 'docker run --rm --entrypoint sh $ECR:$TAG -c "test -f dist/modules/temporal-collection/temporal-collection.cron.js && test -f dist/modules/temporal-collection/temporal-growth-data.service.js && test -f dist/modules/ml-readiness/ml-readiness.service.js && test -f dist/database/migrations/temporal-collection.ddl.js && echo PHASE5C_ASSETS_OK || exit 1"'
+  post_build:
+    commands:
+      - 'echo === push ECR ==='
+      - 'docker push $ECR:$TAG'
+      - 'echo "=== capture digest FAIL-CLOSED via docker inspect RepoDigests, no ecr DescribeImages ==="'
+      - 'DIGEST=$(docker inspect "$ECR:$TAG" --format "{{range .RepoDigests}}{{println .}}{{end}}" | grep "@sha256:" | head -1 | sed "s/.*@//")'
+      - 'bash scripts/phase5c-build/assert-digest.sh "$DIGEST"'
+      - 'echo "=== evidence candidate-specific, no secret, no global mutable key ==="'
+      - 'EVID="phase5c/evidence/$TAG/built.txt"'
+      - 'printf "CANDIDATE_TAG=%s\nSOURCE_MANIFEST_SHA256=%s\nIMAGE_DIGEST=%s\nCODEBUILD_BUILD_ID=%s\n" "$TAG" "$SOURCE_MANIFEST_SHA256" "$DIGEST" "$CODEBUILD_BUILD_ID" > /tmp/phase5c-built.txt'
+      - 'aws s3 cp /tmp/phase5c-built.txt s3://$BUILD_BUCKET/$EVID'
+      - 'echo TAG=$TAG'
+      - 'echo DIGEST=$DIGEST'
+      - 'echo EVIDENCE=s3://$BUILD_BUCKET/$EVID'
+      - 'echo === DONE no-deploy tag=$TAG ==='

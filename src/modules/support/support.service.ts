@@ -328,6 +328,42 @@ export class SupportService {
     return this.serializeTicket(ticket);
   }
 
+  /**
+   * Création AUTOMATIQUE par le système (Gardien d'exploitation — RG-030).
+   * Pas d'acteur connecté : requesterRole='system'. Le 1er message du fil est un
+   * message SYSTEM reprenant le détail de l'incident. Retourne le ticket sérialisé
+   * (id + ticketNumber) pour corrélation côté appelant.
+   */
+  async createSystemTicket(input: {
+    subject: string;
+    description: string;
+    category?: SupportCategory;
+    type?: SupportType;
+    priority?: SupportPriority;
+    requesterName?: string;
+  }) {
+    const prio = input.priority || SupportPriority.HIGH;
+    const dueAt = await this.sla.computeDueAt(prio);
+    const ticket = await this.createWithUniqueNumber({
+      subject: input.subject.slice(0, 200),
+      description: input.description,
+      category: input.category || SupportCategory.TECHNICAL,
+      type: input.type || SupportType.TECHNIQUE,
+      priority: prio,
+      status: SupportStatus.OPEN,
+      dueAt,
+      requesterId: null,
+      requesterRole: 'system',
+      requesterName: input.requesterName || "Gardien d'exploitation",
+      requesterEmail: null,
+    });
+    await this.addSystemMessage(ticket.id, input.description);
+    this.logger.warn(
+      `[ops] Ticket système ${ticket.ticketNumber} créé (incident backend).`,
+    );
+    return this.serializeTicket(ticket);
+  }
+
   async adminList(filters: AdminListFilters, actor: SupportActor) {
     const qb = this.ticketsRepo.createQueryBuilder('t');
 

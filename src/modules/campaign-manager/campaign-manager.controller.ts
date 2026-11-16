@@ -25,7 +25,9 @@ class BudgetDto {
  * Campaign Manager — endpoints ADMIN (RBAC). Prépare/valide/simule (DRY-RUN).
  * Ne publie RIEN, ne dépense RIEN. `publish` renvoie toujours une erreur (fail-closed).
  */
-@Controller('admin/growth/campaigns')
+// Préfixe DÉDIÉ (≠ growth-engine `admin/growth/campaigns`) pour éviter la collision de
+// routes qui faisait gagner le DTO growth-engine (rejet de saleId/objective). 2026-09-23.
+@Controller('admin/growth/campaign-manager')
 @UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
 export class CampaignManagerController {

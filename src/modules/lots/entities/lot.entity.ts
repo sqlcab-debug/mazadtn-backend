@@ -36,6 +36,22 @@ export class Lot {
   @Column({ type: 'text', nullable: true })
   description?: string | null;
 
+  // ── PHASE 8B-1 : variantes multilingues ADDITIVES (présentationnelles).
+  // `title`/`description` ci-dessus restent le CONTENU CANONIQUE (FR) ; ces
+  // colonnes sont nullable → fallback applicatif COALESCE(title_ar, title).
+  // JAMAIS injectées dans un snapshot signé/haché. ──
+  @Column({ type: 'varchar', length: 250, name: 'title_ar', nullable: true })
+  titleAr?: string | null;
+
+  @Column({ type: 'varchar', length: 250, name: 'title_en', nullable: true })
+  titleEn?: string | null;
+
+  @Column({ type: 'text', name: 'description_ar', nullable: true })
+  descriptionAr?: string | null;
+
+  @Column({ type: 'text', name: 'description_en', nullable: true })
+  descriptionEn?: string | null;
+
   @Column({ type: 'varchar', length: 180, name: 'seller_name', nullable: true })
   sellerName?: string | null;
 

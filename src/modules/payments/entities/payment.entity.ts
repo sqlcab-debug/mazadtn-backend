@@ -66,6 +66,11 @@ export class Payment {
   @Column({ name: 'invoice_number', nullable: true, unique: true })
   invoiceNumber: string;
 
+  // Facture acheteur GROUPÉE : numéro unique (AP-AAAA-NNNNN) partagé par tous les lots
+  // d'un même acheteur réglés ensemble. NULL tant que non facturé/acquitté en groupe.
+  @Column({ name: 'buyer_invoice_number', type: 'varchar', length: 32, nullable: true })
+  buyerInvoiceNumber: string | null;
+
   @Column({ name: 'relance_count', default: 0 })
   relanceCount: number;
 

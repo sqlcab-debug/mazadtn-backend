@@ -237,6 +237,39 @@ describe('LegalDocumentService', () => {
     });
   });
 
+  // ─── PV 2.0 — numéro officiel ─────────────────────────────────────────────
+
+  describe('generateOfficialDocumentNumber (PV 2.0)', () => {
+    it('génère le format PV-MAZADTN-AAAA-NNNNNN (6 chiffres) via la séquence', async () => {
+      jest.spyOn(dataSource, 'query').mockResolvedValue([{ seq: 42 }]);
+      const res = await (service as any).generateOfficialDocumentNumber(
+        new Date('2026-08-03T10:00:00Z'),
+      );
+      expect(res.documentNumber).toBe('PV-MAZADTN-2026-000042');
+      expect(res.documentNumber).toMatch(/^PV-MAZADTN-\d{4}-\d{6}$/);
+      expect(res.documentNumberAr).toContain('مزاد تونس');
+      expect(res.documentNumberAr).toContain('000042');
+      expect(res.sequenceNum).toBe(42);
+    });
+
+    it('ne tronque jamais un numéro de séquence à plus de 6 chiffres', async () => {
+      jest.spyOn(dataSource, 'query').mockResolvedValue([{ seq: 1234567 }]);
+      const res = await (service as any).generateOfficialDocumentNumber(
+        new Date('2026-08-03T10:00:00Z'),
+      );
+      expect(res.documentNumber).toBe('PV-MAZADTN-2026-1234567');
+    });
+
+    it('bascule sur un fallback horodaté si la séquence est absente', async () => {
+      jest.spyOn(dataSource, 'query').mockRejectedValue(new Error('no seq'));
+      const res = await (service as any).generateOfficialDocumentNumber(
+        new Date('2026-08-03T10:00:00Z'),
+      );
+      expect(res.documentNumber).toMatch(/^PV-20260803-[0-9A-F]{8}$/);
+      expect(res.sequenceNum).toBeNull();
+    });
+  });
+
   // ─── getDocumentHistory tests ─────────────────────────────────────────────
 
   describe('getDocumentHistory', () => {

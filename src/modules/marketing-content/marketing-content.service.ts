@@ -78,6 +78,34 @@ export class MarketingContentService {
     return createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 64);
   }
 
+  // Résolution d'un identifiant de lot : UUID OU slug/référence/lot_number (+ tolérance
+  // préfixe « L- » copié depuis l'UI). Renvoie le VRAI UUID du lot (stocké/tracé partout),
+  // ou null si introuvable. Aligné sur le connecteur Creatify.
+  private static readonly LOT_UUID_RE =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+  private async lotIdByKey(k: string): Promise<string | null> {
+    if (!k) return null;
+    const isUuid = MarketingContentService.LOT_UUID_RE.test(k);
+    const where = isUuid
+      ? 'id = $1'
+      : '(slug = $1 OR LOWER(reference::text) = LOWER($1) OR LOWER(lot_number::text) = LOWER($1))';
+    const rows = await this.ds
+      .query(`SELECT id FROM mazadtn.lots WHERE ${where} AND deleted_at IS NULL LIMIT 1`, [k])
+      .catch(() => []);
+    return rows?.[0]?.id || null;
+  }
+
+  private async resolveLotUuid(input: string): Promise<string | null> {
+    const raw = String(input ?? '').trim();
+    let id = await this.lotIdByKey(raw);
+    if (!id && !MarketingContentService.LOT_UUID_RE.test(raw)) {
+      const stripped = raw.replace(/^l[-\s.]+/i, '').trim();
+      if (stripped && stripped !== raw) id = await this.lotIdByKey(stripped);
+    }
+    return id;
+  }
+
   private async persistGeneration(row: {
     type: AIGenerationType; lotId: string; language: AILanguage; channel?: string | null;
     provider: string; model: string; promptName: string; promptVersion: number;
@@ -102,6 +130,7 @@ export class MarketingContentService {
   /** Analyse marketing du lot (structurée). */
   async analyzeLot(lotId: string, language: AILanguage, actorId?: string) {
     await this.assertEnabled();
+    lotId = (await this.resolveLotUuid(lotId)) ?? lotId;
     const ctx = await this.buildContext(lotId);
     if (!ctx) throw new NotFoundException('Lot introuvable');
     const p = getPrompt('LOT_ANALYSIS_V1');
@@ -137,6 +166,7 @@ export class MarketingContentService {
     const channels = (opts.channels || []).filter((c) => CHANNELS.includes(c));
     if (!channels.length) throw new BadRequestException('Aucun canal valide.');
     const variants = Math.max(1, Math.min(MAX_VARIANTS, opts.variants || 1));
+    lotId = (await this.resolveLotUuid(lotId)) ?? lotId;
     const ctx = await this.buildContext(lotId);
     if (!ctx) throw new NotFoundException('Lot introuvable');
     const variantLabels: ('A' | 'B' | 'C')[] = ['A', 'B', 'C'];
@@ -183,6 +213,7 @@ export class MarketingContentService {
   /** Génère un script vidéo (structuré). */
   async generateVideoScript(lotId: string, language: AILanguage, actorId?: string) {
     await this.assertEnabled(() => this.config.isAiMarketingContentEnabled());
+    lotId = (await this.resolveLotUuid(lotId)) ?? lotId;
     const ctx = await this.buildContext(lotId);
     if (!ctx) throw new NotFoundException('Lot introuvable');
     const p = getPrompt('VIDEO_SCRIPT_V1');
@@ -208,12 +239,14 @@ export class MarketingContentService {
   /** Marketing Readiness Score (déterministe, sans LLM). */
   async getReadiness(lotId: string) {
     await this.assertEnabled(() => this.config.isAiReadinessEnabled());
+    lotId = (await this.resolveLotUuid(lotId)) ?? lotId;
     const ctx = await this.buildContext(lotId);
     if (!ctx) throw new NotFoundException('Lot introuvable');
     return computeReadiness(ctx, Date.now());
   }
 
   async listGenerations(lotId: string) {
+    lotId = (await this.resolveLotUuid(lotId)) ?? lotId;
     return this.ds.query(
       `SELECT id, generation_type, language, channel, provider, model, prompt_name,
               prompt_version, status, token_usage, cost_estimate, latency_ms, created_at
@@ -224,6 +257,7 @@ export class MarketingContentService {
   }
 
   async listDrafts(lotId: string) {
+    lotId = (await this.resolveLotUuid(lotId)) ?? lotId;
     return this.ds.query(
       `SELECT id, channel, language, variant, content, status, reviewed_by, reviewed_at,
               rejection_reason, created_at

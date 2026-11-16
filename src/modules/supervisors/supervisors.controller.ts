@@ -57,6 +57,7 @@ export class SupervisorsController {
         `SELECT sel.id AS seller_id, sel.user_id,
                 COALESCE(sel.display_name, sel.company_name, u.email) AS seller_name,
                 sel.company_name, sel.seller_type, u.email AS user_email,
+                u.last_login_at, u.last_seen_at,
                 NULL::timestamptz AS assigned_at
          FROM mazadtn.sellers sel
          LEFT JOIN mazadtn.users u ON u.id = sel.user_id
@@ -70,6 +71,8 @@ export class SupervisorsController {
         companyName: r.company_name,
         sellerType: r.seller_type,
         userEmail: r.user_email,
+        lastLoginAt: r.last_login_at,
+        lastSeenAt: r.last_seen_at,
         assignedAt: r.assigned_at,
       }));
     }
@@ -79,7 +82,8 @@ export class SupervisorsController {
       `SELECT ss.assigned_at, ss.assigned_by,
               sel.id AS seller_id, sel.user_id,
               COALESCE(sel.display_name, sel.company_name, u.email) AS seller_name,
-              sel.company_name, sel.seller_type, u.email AS user_email
+              sel.company_name, sel.seller_type, u.email AS user_email,
+              u.last_login_at, u.last_seen_at
        FROM mazadtn.supervisor_sellers ss
        JOIN mazadtn.sellers sel ON sel.id = ss.seller_id
        LEFT JOIN mazadtn.users u ON u.id = sel.user_id
@@ -94,6 +98,8 @@ export class SupervisorsController {
       companyName: r.company_name,
       sellerType: r.seller_type,
       userEmail: r.user_email,
+      lastLoginAt: r.last_login_at,
+      lastSeenAt: r.last_seen_at,
       assignedAt: r.assigned_at,
       assignedBy: r.assigned_by,
     }));
@@ -107,9 +113,31 @@ export class SupervisorsController {
    */
   @Get('me/corrections')
   @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.SUPERVISOR)
-  async getMyCorrections() {
+  async getMyCorrections(@Req() req: any) {
+    // PÉRIMÈTRE : un superviseur ne voit QUE les corrections de SES ventes
+    // (supervisorSaleIds). Admin / super_admin voient tout. Sans ce filtre, un
+    // nouveau superviseur voyait les corrections GLOBALES (compteur « 7 » erroné).
+    const u = req?.user || {};
+    const role = String(u.role || '').toLowerCase();
+    const isGlobal =
+      role === 'admin' ||
+      role === 'super_admin' ||
+      role === 'superadmin' ||
+      role === 'administrator';
+
+    let scopeClause = '';
+    const params: any[] = [];
+    if (!isGlobal) {
+      const saleIds = await supervisorSaleIds(this.dataSource, u.id || u.sub);
+      // Aucune vente dans le périmètre → aucune correction (jamais de vue globale).
+      if (!saleIds.length) return [];
+      params.push(saleIds);
+      scopeClause = `AND r.sale_id = ANY($1::uuid[])`;
+    }
+
     const rows = await this.dataSource
-      .query(`
+      .query(
+        `
         SELECT
           r.id AS review_id, r.sale_id AS sale_id, r.status AS review_status,
           r.rejected_at AS rejected_at, r.rejection_reason AS rejection_reason,
@@ -123,9 +151,13 @@ export class SupervisorsController {
         LEFT JOIN mazadtn.sale_references sr ON sr.sale_id = r.sale_id
         LEFT JOIN mazadtn.users bu ON bu.id = r.bailiff_id
         WHERE r.status = 'rejected'
+          AND s.deleted_at IS NULL
+          ${scopeClause}
         ORDER BY r.rejected_at DESC NULLS LAST, r.created_at DESC
         LIMIT 500
-      `)
+      `,
+        params,
+      )
       .catch(() => []);
     return (rows || []).map((r: any) => ({
       reviewId: r.review_id,
@@ -145,15 +177,40 @@ export class SupervisorsController {
 
   /**
    * GET /supervisors/me/activity
-   * ADDITIF (lecture seule) — « Historique des actions » : flux chronologique global
-   * (legal_review_history + cancellation_requests). Réutilise le pattern huissier
-   * /bailiff/me/interventions, mais NON filtré par acteur (le superviseur supervise tout).
+   * ADDITIF (lecture seule) — « Historique des actions » : flux chronologique
+   * (legal_review_history + cancellation_requests). PÉRIMÈTRE : un superviseur ne voit
+   * QUE l'activité de SES ventes (supervisorSaleIds) — legal par sale_id, annulations
+   * par entité (vente OU lot rattaché à une de ses ventes). Admin / super_admin = global.
    */
   @Get('me/activity')
   @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.SUPERVISOR)
-  async getMyActivity() {
+  async getMyActivity(@Req() req: any) {
+    const u = req?.user || {};
+    const role = String(u.role || '').toLowerCase();
+    const isGlobal =
+      role === 'admin' ||
+      role === 'super_admin' ||
+      role === 'superadmin' ||
+      role === 'administrator';
+
+    let legalScope = '';
+    let cancelScope = '';
+    const params: any[] = [];
+    if (!isGlobal) {
+      const saleIds = await supervisorSaleIds(this.dataSource, u.id || u.sub);
+      // Aucune vente dans le périmètre → aucune activité (jamais de vue globale).
+      if (!saleIds.length) return [];
+      params.push(saleIds);
+      legalScope = `AND lrh.sale_id::text = ANY($1::text[])`;
+      cancelScope = `WHERE (cr.entity_type = 'sale' AND cr.entity_id::text = ANY($1::text[]))
+                        OR (cr.entity_type = 'lot' AND cr.entity_id::text IN (
+                              SELECT l.id::text FROM mazadtn.lots l
+                               WHERE l.sale_id::text = ANY($1::text[])))`;
+    }
+
     const rows = await this.dataSource
-      .query(`
+      .query(
+        `
         (
           SELECT 'legal' AS source, lrh.id::text AS id, lrh.action AS action,
                  lrh.sale_id::text AS entity_id, lrh.to_status AS new_status,
@@ -163,6 +220,9 @@ export class SupervisorsController {
           FROM mazadtn.legal_review_history lrh
           LEFT JOIN mazadtn.sales s ON s.id = lrh.sale_id
           LEFT JOIN mazadtn.users au ON au.id = lrh.actor_id
+          -- Exclut l'historique des ventes supprimées (soft-delete) du flux d'activité.
+          WHERE s.deleted_at IS NULL
+          ${legalScope}
         )
         UNION ALL
         (
@@ -173,10 +233,13 @@ export class SupervisorsController {
                  cr.reason AS notes, cr.entity_type AS entity_label,
                  NULL::text AS actor_name
           FROM mazadtn.cancellation_requests cr
+          ${cancelScope}
         )
         ORDER BY created_at DESC NULLS LAST
         LIMIT 200
-      `)
+      `,
+        params,
+      )
       .catch(() => []);
     return (rows || []).map((r: any) => ({
       source: r.source,
@@ -405,8 +468,9 @@ export class SupervisorsController {
        LEFT JOIN mazadtn.sellers sel ON sel.user_id = ssal.seller_user_id
        LEFT JOIN mazadtn.supervisor_sellers ss ON ss.seller_id = sel.id
          AND ss.supervisor_user_id = $1
-       WHERE ss.supervisor_user_id IS NOT NULL
-          OR s.created_by = $1
+       WHERE s.deleted_at IS NULL
+         AND (ss.supervisor_user_id IS NOT NULL
+              OR s.created_by = $1)
        ORDER BY s.created_at DESC`,
       [supervisorId],
     );

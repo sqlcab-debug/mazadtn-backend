@@ -59,6 +59,29 @@ export class UpdateSaleDto {
   @MaxLength(10_000)
   description?: string;
 
+  // ── PHASE 8B-2 — variantes multilingues ADDITIVES (facultatives). Longueurs
+  // alignées sur l'original vente (titre 200, description TEXT). Le FR
+  // (`title`/`description`) reste canonique ; `''` est normalisé en NULL. ──
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  titleAr?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  titleEn?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10_000)
+  descriptionAr?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10_000)
+  descriptionEn?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(255)
@@ -94,6 +117,10 @@ export class UpdateSaleDto {
   @IsOptional()
   @IsBoolean()
   isFeatured?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  commissionOverrideEnabled?: boolean;
 
   @IsOptional()
   @IsString()
@@ -167,6 +194,27 @@ export class CreateSaleDto {
   @MaxLength(10_000)
   description?: string;
 
+  // ── PHASE 8B-2 — variantes multilingues ADDITIVES (facultatives). ──
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  titleAr?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  titleEn?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10_000)
+  descriptionAr?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(10_000)
+  descriptionEn?: string;
+
   @IsOptional()
   @IsString()
   @MaxLength(64)
@@ -207,6 +255,10 @@ export class CreateSaleDto {
   @IsOptional()
   @IsBoolean()
   isFeatured?: boolean;
+
+  @IsOptional()
+  @IsBoolean()
+  commissionOverrideEnabled?: boolean;
 
   @IsOptional()
   @IsString()

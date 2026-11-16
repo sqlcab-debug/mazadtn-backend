@@ -73,10 +73,12 @@ export class CategoriesService {
     }
 
     if (data.nameFr !== undefined) category.nameFr = String(data.nameFr).trim();
+    // A2 (8B-3.5) : null/'' explicite => SUPPRESSION de la traduction (colonne vidée).
+    // `null as any` : la colonne est nullable en base ; l'entité type `string | undefined`.
     if (data.nameAr !== undefined)
-      category.nameAr = data.nameAr ? String(data.nameAr).trim() : undefined;
+      category.nameAr = data.nameAr ? String(data.nameAr).trim() : (null as any);
     if (data.nameEn !== undefined)
-      category.nameEn = data.nameEn ? String(data.nameEn).trim() : undefined;
+      category.nameEn = data.nameEn ? String(data.nameEn).trim() : (null as any);
     if (data.code !== undefined) category.code = data.code ? String(data.code).trim() : undefined;
     if (data.parentId !== undefined) category.parentId = data.parentId || null;
     if (data.sortOrder !== undefined) category.sortOrder = data.sortOrder;

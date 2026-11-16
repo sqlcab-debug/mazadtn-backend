@@ -26,6 +26,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { LegalDocumentActionType } from '../entities/legal-document.entity';
+import { makeS3Client } from '../../../common/aws/s3-client';
 
 export interface ArchiveInput {
   documentNumber: string;
@@ -60,11 +61,9 @@ export class ImmutableArchiveService {
     this.bucket =
       process.env.LEGAL_DOCUMENTS_S3_BUCKET || 'mazadtn-legal-documents-prod';
 
-    this.s3 = new S3Client({
-      region: process.env.AWS_REGION || 'eu-west-3',
-      // Credentials depuis les variables d'environnement AWS standards
-      // (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) ou IAM role ECS Task
-    });
+    // DEV : makeS3Client cible MinIO si S3_ENDPOINT est posé (path-style).
+    // PROD : S3_ENDPOINT absent → AWS S3 régional, credentials IAM/variables standards.
+    this.s3 = makeS3Client();
   }
 
   /**
@@ -145,7 +144,7 @@ export class ImmutableArchiveService {
       });
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const url = await getSignedUrl(this.s3 as any, cmd, { expiresIn: expiresInSeconds });
-      return url;
+      return this.toBrowserUrl(url);
     } catch (err: any) {
       this.logger.error(
         `[S3] Erreur signed URL pour key=${s3Key}: ${err?.message}`,
@@ -192,5 +191,38 @@ export class ImmutableArchiveService {
   /** Extrait le nom de fichier depuis la clé S3 */
   private filenameFromKey(s3Key: string): string {
     return s3Key.split('/').pop() || 'document.pdf';
+  }
+
+  /**
+   * Réécrit l'hôte d'une URL présignée destinée au NAVIGATEUR.
+   *
+   * DEV (S3-compatible local, ex. s3mock) : `S3_ENDPOINT` est posé vers un hôte
+   * interne au réseau Docker (ex. http://s3:9090) ; l'URL présignée porte donc cet
+   * hôte, NON résolvable depuis le navigateur de l'utilisateur (DNS_PROBE_FINISHED_
+   * NXDOMAIN). On réécrit alors l'origine (schéma + hôte + port) vers l'endpoint
+   * PUBLIC, pris dans `S3_PUBLIC_ENDPOINT` sinon dérivé de l'origine de
+   * `MEDIA_BASE_URL` (ex. http://10.10.10.10:9090). s3mock ne vérifie PAS la
+   * signature SigV4 → l'URL reste valide après réécriture du host.
+   *
+   * PROD : `S3_ENDPOINT` absent → aucune réécriture (URL AWS S3 native conservée).
+   * Additif : réécrit uniquement si l'hôte de l'URL == hôte de `S3_ENDPOINT`.
+   */
+  private toBrowserUrl(url: string | null): string | null {
+    if (!url) return url;
+    const internal = process.env.S3_ENDPOINT;
+    const publicBase =
+      process.env.S3_PUBLIC_ENDPOINT || process.env.MEDIA_BASE_URL;
+    if (!internal || !publicBase) return url;
+    try {
+      const u = new URL(url);
+      const iu = new URL(internal);
+      if (u.host !== iu.host) return url; // déjà public / autre hôte
+      const pub = new URL(publicBase);
+      u.protocol = pub.protocol;
+      u.host = pub.host; // host inclut le port
+      return u.toString();
+    } catch {
+      return url;
+    }
   }
 }

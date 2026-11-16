@@ -138,7 +138,7 @@ function salesSvc(opts: any) {
   const dataSource: any = { query: jest.fn(async () => lots), transaction: jest.fn(async (cb: any) => cb({})) };
   const commissionEngine: any = v2 === 'absent' ? undefined : { isV2Official: () => v2, resolveSellerCommissionRule: jest.fn(resolve) };
   const financialSettlement: any = { isFreezeEnforced: () => enforced, freezeSaleLotsFinancials: jest.fn(async (inp: any[]) => inp), lockSaleTerms: jest.fn() };
-  const svc = new SalesService({} as any, dataSource, undefined as any, commissionEngine, financialSettlement, undefined as any, undefined as any);
+  const svc = new SalesService({} as any, {} as any, dataSource, undefined as any, commissionEngine, financialSettlement, undefined as any, undefined as any);
   return { svc, dataSource, commissionEngine, financialSettlement };
 }
 

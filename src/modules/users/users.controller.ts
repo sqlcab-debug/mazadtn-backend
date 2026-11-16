@@ -80,6 +80,8 @@ export class UsersController {
       city: body.city,
       country: body.country,
       password: body.password,
+      // PHASE 7 — préférence linguistique de l'acheteur (additif, rétro-compatible).
+      languageCode: body.languageCode ?? body.language_code,
     });
     return this.mapUserProfile(user);
   }
@@ -160,10 +162,12 @@ export class UsersController {
         last_name: u.lastName || null,
         full_name: [u.firstName, u.lastName].filter(Boolean).join(' ').trim(),
         phone: u.phone || null,
+        phone_mobile: u.phoneMobile || null,
         language_code: u.languageCode || null,
         is_email_verified: u.isEmailVerified,
         is_phone_verified: u.isPhoneVerified,
         last_login_at: u.lastLoginAt || null,
+        last_seen_at: u.lastSeenAt || null,
         created_at: u.createdAt,
         updated_at: u.updatedAt || null,
         has_accepted_terms: hasAccepted,

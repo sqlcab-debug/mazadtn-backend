@@ -30,6 +30,11 @@ export class User extends AppBaseEntity {
   @Column({ type: 'timestamp without time zone', name: 'last_login_at', nullable: true })
   lastLoginAt?: Date | null;
 
+  // Dernière activité (heartbeat / PresenceInterceptor). Colonne TIMESTAMPTZ créée
+  // par migration ; alimente le KPI « En ligne » et l'affichage « Dernière activité ».
+  @Column({ type: 'timestamp with time zone', name: 'last_seen_at', nullable: true })
+  lastSeenAt?: Date | null;
+
   @Column({ type: 'varchar', default: 'buyer' })
   role: string;
 

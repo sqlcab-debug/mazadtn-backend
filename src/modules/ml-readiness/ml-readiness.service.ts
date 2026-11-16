@@ -98,33 +98,44 @@ export class MLReadinessService {
       categoryPriorBidderRate: 0.5,
     };
 
-    // CONTRAINTE STRUCTURELLE MAJEURE (honnête) : la plateforme stocke des compteurs
-    // cumulés (view_count/bid_count) SANS série temporelle → on ne peut pas reconstruire
-    // l'état AS-OF passé sans fuite. Les snapshots temporels historiques ne sont donc pas
-    // reconstructibles à partir des données actuelles.
-    const temporalHistoryReconstructable = false;
+    // ── Phase 5 — Intégration de la source temporelle (§36/§37/§38) ──
+    // La reconstruction AS-OF n'est possible QUE si des snapshots temporels ont réellement
+    // été historisés. La simple existence de la table ne fait PAS monter le score (§37) :
+    // le volume/l'historique réels restent mesurés et bornent la readiness.
+    const snapshotCount = await this.count(`SELECT COUNT(*)::int n FROM mazadtn.growth_lot_temporal_snapshot`);
+    const lotsWithTemporalCoverage = await this.count(`SELECT COUNT(DISTINCT lot_id)::int n FROM mazadtn.growth_lot_temporal_snapshot`);
+    const tspan = await this.ds.query(`SELECT EXTRACT(EPOCH FROM (MAX(captured_at)-MIN(captured_at)))/86400 AS days FROM mazadtn.growth_lot_temporal_snapshot`).catch(() => null);
+    const temporalHistoryDays = tspan && tspan.length && tspan[0].days != null ? Math.round(Number(tspan[0].days)) : 0;
+    const checkpointCoverage: Record<string, number> = {};
+    for (const label of ['J-7', 'J-3', 'J-1', 'H-3']) {
+      checkpointCoverage[label] = await this.count(`SELECT COUNT(DISTINCT lot_id)::int n FROM mazadtn.growth_lot_temporal_snapshot WHERE checkpoint_label=$1`, [label]);
+    }
+    const temporalHistoryReconstructable = snapshotCount > 0;
 
     const featureCoveragePct = 100 * (1 - (Object.values(missingnessByFeature).reduce((a, b) => a + b, 0) / Object.keys(missingnessByFeature).length));
     const labelCoveragePct = lots > 0 ? Math.min(100, (closedLots / lots) * 100) : 0;
+    // Historique réel = max(historique lots, historique temporel) — mais le volume ML reste
+    // celui des snapshots labellables ; peu de snapshots ⇒ NOT_READY (§37).
+    const effectiveHistoryDays = Math.max(historyDays, temporalHistoryDays);
 
     const inputs: ReadinessScoreInputs = {
-      sampleCount: closedLots,
+      sampleCount: temporalHistoryReconstructable ? Math.min(closedLots, snapshotCount) : closedLots,
       positiveLabels: positives,
       negativeLabels: negatives,
-      historyDays,
+      historyDays: effectiveHistoryDays,
       missingnessByFeature,
       attributionCoveragePct,
       featureCoveragePct: Math.round(featureCoveragePct),
       labelCoveragePct: Math.round(labelCoveragePct),
       freshnessOk: true,
       schemaConsistent: true,
-      leakageSafe: temporalHistoryReconstructable, // sans historisation → non sûr de reconstruire sans fuite
+      leakageSafe: temporalHistoryReconstructable, // sans snapshots → reconstruction AS-OF non sûre
       operationalSafe: true,                       // flags OFF, shadow, RBAC, no external
       businessValue: 80,
     };
     const readiness = computeMLReadiness(inputs, DEFAULT_DATA_MINIMUMS);
     if (!temporalHistoryReconstructable && !readiness.blockingIssues.includes('NO_TEMPORAL_HISTORY')) {
-      readiness.blockingIssues.unshift('NO_TEMPORAL_HISTORY (compteurs cumulés sans série temporelle → snapshots AS-OF non reconstructibles)');
+      readiness.blockingIssues.unshift('NO_TEMPORAL_HISTORY (aucun snapshot temporel historisé → snapshots AS-OF non reconstructibles ; activer Phase 5)');
       readiness.status = 'NOT_READY';
     }
 
@@ -159,6 +170,7 @@ export class MLReadinessService {
       dataset: { sampleCount: closedLots, positiveLabels: positives, negativeLabels: negatives, historyDays, attributionCoveragePct: Number(attributionCoveragePct.toFixed(1)) },
       readiness, useCases,
       temporalHistoryReconstructable,
+      temporal: { snapshotCount, lotsWithTemporalCoverage, temporalHistoryDays, checkpointCoverage },
       productionMlReadiness: readiness.status,
     };
   }

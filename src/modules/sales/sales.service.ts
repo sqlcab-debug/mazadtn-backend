@@ -8,6 +8,7 @@ import {
 import { InjectRepository, InjectDataSource } from '@nestjs/typeorm';
 import { Repository, DataSource } from 'typeorm';
 import { Sale } from './entities/sale.entity';
+import { Lot } from '../lots/entities/lot.entity';
 import {
   SALE_FULLY_LOCKED_STATUSES,
   isSaleContentFrozen,
@@ -28,6 +29,12 @@ import {
 } from '../financial-settlement/financial-settlement.service';
 import { EventEmitter2 } from '@nestjs/event-emitter';
 import { emitGrowth } from '../../common/growth-events';
+import {
+  ContentTranslationHistoryService,
+  normalizeTranslationValue,
+  TranslationSource,
+  TranslationActor,
+} from '../content-translation/content-translation-history.service';
 
 function slugify(value: string): string {
   return String(value || '')
@@ -44,6 +51,8 @@ export class SalesService {
   constructor(
     @InjectRepository(Sale)
     private readonly salesRepository: Repository<Sale>,
+    @InjectRepository(Lot)
+    private readonly lotsRepository: Repository<Lot>,
     @InjectDataSource()
     private readonly dataSource: DataSource,
     // Optional pour ne pas casser les tests unitaires qui n'instancient pas
@@ -65,7 +74,70 @@ export class SalesService {
      */
     @Optional()
     private readonly legalDocumentService?: LegalDocumentService,
+    // PHASE 8B-2 — traçabilité atomique des traductions (optionnel en test unitaire).
+    @Optional()
+    private readonly translationHistory?: ContentTranslationHistoryService,
   ) {}
+
+  /** Lit les 4 variantes multilingues d'une vente sous forme de TranslationSource. */
+  private saleTranslations(sale: Partial<Sale>): TranslationSource {
+    return {
+      titleAr: (sale as any).titleAr ?? null,
+      titleEn: (sale as any).titleEn ?? null,
+      descriptionAr: (sale as any).descriptionAr ?? null,
+      descriptionEn: (sale as any).descriptionEn ?? null,
+    };
+  }
+
+  /**
+   * PHASE 8B-2 — mappe les variantes multilingues depuis le payload (DTO : déjà
+   * validées en longueur/typage ; normalisées `''`→null). N'écrase une variante
+   * que si la clé est fournie (compat payloads anciens), sauf en création
+   * (`treatAllProvided`).
+   */
+  private applySaleTranslations(sale: Sale, data: any, treatAllProvided = false): void {
+    for (const k of ['titleAr', 'titleEn', 'descriptionAr', 'descriptionEn'] as const) {
+      if (!treatAllProvided && data?.[k] === undefined) continue;
+      (sale as any)[k] = normalizeTranslationValue(data?.[k]);
+    }
+  }
+
+  /**
+   * PHASE 8B-2 — sauvegarde ATOMIQUE d'une vente + historisation des traductions
+   * réellement modifiées (entité + content_translation_history + miroir
+   * activity_logs dans une seule transaction ; rollback si l'historisation
+   * échoue). `save` simple si aucune traduction n'a changé (ou service de
+   * traçabilité absent en test unitaire).
+   */
+  private async saveSaleWithTranslationAudit(
+    sale: Sale,
+    before: TranslationSource,
+    actor?: TranslationActor | null,
+  ): Promise<Sale> {
+    const after = this.saleTranslations(sale);
+    const entries = this.translationHistory
+      ? this.translationHistory.diffEntries(
+          'sale',
+          sale.id || '00000000-0000-0000-0000-000000000000',
+          before,
+          after,
+          actor,
+          sale.status,
+        )
+      : [];
+    if (!entries.length || !this.translationHistory) {
+      return this.salesRepository.save(sale);
+    }
+    const svc = this.translationHistory;
+    return this.dataSource.transaction(async (m) => {
+      const saved = await m.save(sale);
+      await svc.recordMany(
+        m,
+        entries.map((e) => ({ ...e, entityId: saved.id })),
+      );
+      return saved;
+    });
+  }
 
   /**
    * KYC par vente (RG-kyc-encherir) : met à jour UNIQUEMENT `kyc_mode`
@@ -200,12 +272,38 @@ export class SalesService {
       [saleIds],
     );
     const refMap = new Map(refs.map((r: any) => [String(r.sale_id), r]));
+
+    // Nom du RESPONSABLE (créateur) de la vente — résolu created_by → users.
+    // Affiché dans le panneau « Détails de la vente » (admin). Pour les ventes créées
+    // par un superviseur, c'est donc le nom du superviseur qui apparaît.
+    const creatorIds = Array.from(
+      new Set(sales.map((s) => (s as any).createdBy).filter(Boolean).map(String)),
+    );
+    const nameMap = new Map<string, string>();
+    if (creatorIds.length) {
+      try {
+        const users = await this.dataSource.query(
+          `SELECT id,
+                  COALESCE(NULLIF(TRIM(CONCAT_WS(' ', first_name, last_name)), ''), email) AS name
+             FROM mazadtn.users
+            WHERE id = ANY($1::uuid[])`,
+          [creatorIds],
+        );
+        for (const u of users) nameMap.set(String(u.id), u.name);
+      } catch {
+        /* best-effort : nom omis si la résolution échoue */
+      }
+    }
+
     return sales.map((sale) => {
       const ref = refMap.get(String(sale.id)) as any;
+      const createdByName =
+        nameMap.get(String((sale as any).createdBy)) ?? null;
       return {
         ...sale,
         saleNumber: ref?.sale_number ?? null,
         reference: ref?.reference ?? null,
+        createdByName,
       };
     });
   }
@@ -447,28 +545,39 @@ export class SalesService {
     // PHASE 3E : par défaut, on exclut les soft-deleted (deleted_at IS NULL).
     // Les call sites qui ont besoin de voir les ventes supprimées (audit
     // trail, restoration future) devront utiliser un findOneWithDeleted dédié.
-    const sale = await this.salesRepository.findOne({
-      where: { id, deletedAt: null as any } as any,
-    });
+    //
+    // Accepte UUID OU slug : les liens publics/partagés pointent vers le slug de
+    // vente (ex. « vente-xxx-1792... »). Sans ce garde, un slug atteignait un
+    // `WHERE id = <slug>` typé uuid → QueryFailedError 500. On route vers la
+    // bonne colonne selon le format du paramètre (→ 404 propre si introuvable).
+    const key = String(id ?? '').trim();
+    const isUuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(key);
+    const where = isUuid
+      ? ({ id: key, deletedAt: null as any } as any)
+      : ({ slug: key, deletedAt: null as any } as any);
+    const sale = await this.salesRepository.findOne({ where });
     if (!sale) throw new NotFoundException('Vente introuvable');
     return sale;
   }
 
   async findOne(id: string, actor?: any): Promise<any> {
     const sale = await this.findOneEntity(id);
+    // À partir d'ici on utilise TOUJOURS sale.id (UUID réel) et non le paramètre
+    // d'URL brut, qui peut être un slug (voir findOneEntity).
     // Périmètre superviseur (règle métier) : un superviseur ne peut consulter que
     // les ventes créées par lui ou par ses vendeurs → 403 sinon. Admin/super_admin
     // et public (buyer/anonyme) non concernés. Défense en profondeur : la liste est
     // déjà scopée ; ce garde couvre l'accès direct par UUID.
     if (actor && String(actor.role || '').toLowerCase() === 'supervisor') {
-      await this.assertSupervisorCanAccessSale(String(actor.sub || actor.id || ''), id);
+      await this.assertSupervisorCanAccessSale(String(actor.sub || actor.id || ''), sale.id);
     }
     const [enriched] = await this.enrichWithReference([sale]);
     // kyc_mode n'est pas mappé sur l'entité Sale (colonne gérée en raw SQL, même
     // logique que caution_enabled) → on l'ajoute à la réponse pour l'admin.
     const kycRows = await this.dataSource.query(
       `SELECT kyc_mode FROM mazadtn.sales WHERE id = $1 LIMIT 1`,
-      [id],
+      [sale.id],
     );
     return { ...enriched, kyc_mode: kycRows?.[0]?.kyc_mode ?? 'inherit' };
   }
@@ -530,6 +639,15 @@ export class SalesService {
       String(data?.slug || '').trim() || `${slugify(sale.title)}-${Date.now()}`;
     sale.description = data?.description ? String(data.description) : null;
     sale.sellerName = data?.sellerName ? String(data.sellerName) : null;
+    // Vendeur rattaché (sellers.id) — les lots hériteront de ce vendeur par défaut.
+    sale.sellerId = data?.sellerId ? String(data.sellerId).trim() : null;
+    // Override commission au niveau vente (admin/superviseur) : si activé, `platformCommissionPercent`
+    // sera le taux gelé sur TOUS les lots à la publication (sinon taux par catégorie).
+    sale.commissionOverrideEnabled = data?.commissionOverrideEnabled === true;
+    sale.commissionOverridePercent =
+      sale.commissionOverrideEnabled && data?.platformCommissionPercent != null
+        ? String(data.platformCommissionPercent)
+        : null;
     sale.status = 'preparation'; // All new sales start in preparation
     sale.startsAt = data?.startsAt ? new Date(data.startsAt) : null;
     sale.endsAt = data?.endsAt ? new Date(data.endsAt) : null;
@@ -546,13 +664,75 @@ export class SalesService {
       this.validateFlashDuration(sale.startsAt, sale.endsAt);
     }
 
-    const savedSale = await this.salesRepository.save(sale);
+    // PHASE 8B-2 — variantes multilingues facultatives + historisation atomique
+    // des valeurs initiales (toutes clés « fournies » en création).
+    this.applySaleTranslations(sale, data, true);
+    const savedSale = await this.saveSaleWithTranslationAudit(
+      sale,
+      { titleAr: null, titleEn: null, descriptionAr: null, descriptionEn: null },
+      actor,
+    );
 
     // Register in sale_references to get an auto-sequential sale number
     await this.dataSource.query(
       `INSERT INTO mazadtn.sale_references (sale_id) VALUES ($1) ON CONFLICT DO NOTHING`,
       [savedSale.id],
     );
+
+    // LIEN ESPACE VENDEUR — quand la vente est créée POUR un vendeur choisi
+    // (superviseur/admin le sélectionne dans la liste déroulante ⇒ `sellerId` =
+    // sellers.id), on crée sa « vue vendeur » (seller_sales) reliée à la vente réelle
+    // (real_sale_id). Le vendeur voit alors la vente dans son espace et peut y
+    // vérifier / ajouter des lots. Best-effort : ne casse JAMAIS la création.
+    const chosenSellerId = data?.sellerId ? String(data.sellerId).trim() : '';
+    if (chosenSellerId) {
+      try {
+        const sr = await this.dataSource.query(
+          `SELECT sel.user_id,
+                  COALESCE(NULLIF(TRIM(sel.display_name), ''), NULLIF(TRIM(sel.company_name), ''), u.email) AS name,
+                  sel.seller_type
+             FROM mazadtn.sellers sel
+             LEFT JOIN mazadtn.users u ON u.id = sel.user_id
+            WHERE sel.id = $1
+            LIMIT 1`,
+          [chosenSellerId],
+        );
+        const sellerUserId = sr?.[0]?.user_id || null;
+        const sName = sr?.[0]?.name || savedSale.sellerName || null;
+        const sType = sr?.[0]?.seller_type || (data?.sellerType || null);
+        if (sellerUserId) {
+          await this.dataSource.query(
+            `INSERT INTO mazadtn.seller_sales
+               (id, seller_user_id, title, description, start_at, end_at,
+                location_city, location_governorate, status, seller_name, seller_type,
+                caution_amount, caution_enabled, currency, real_sale_id, created_at, updated_at)
+             VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $7, 'preparation', $8, $9,
+                     $10, $11, 'TND', $12, NOW(), NOW())`,
+            [
+              sellerUserId,
+              savedSale.title,
+              savedSale.description,
+              savedSale.startsAt,
+              savedSale.endsAt,
+              data?.locationCity || null,
+              data?.locationGouvernorat || null,
+              sName,
+              sType,
+              savedSale.depositAmount != null ? Number(savedSale.depositAmount) : 0,
+              !!data?.depositRequired,
+              savedSale.id,
+            ],
+          );
+          // Synchronise le nom vendeur canonique sur la vente réelle (affichage cohérent).
+          if (sName && sName !== savedSale.sellerName) {
+            savedSale.sellerName = sName;
+            await this.salesRepository.update(savedSale.id, { sellerName: sName } as any);
+          }
+        }
+      } catch {
+        /* non bloquant : la vente réelle reste créée même si le lien vendeur échoue */
+      }
+    }
 
     // PHASE 3D : snapshot baseline version 1 — capture l'état initial.
     await this.safeCreateSaleVersion({
@@ -624,8 +804,11 @@ export class SalesService {
     'id',
   ];
 
-  async update(id: string, data: any): Promise<any> {
+  async update(id: string, data: any, actor?: any): Promise<any> {
     const sale = await this.findOneEntity(id);
+
+    // PHASE 8B-2 — état AVANT des variantes (pour l'historisation du diff réel).
+    const translationsBefore = this.saleTranslations(sale);
 
     if (SalesService.LOCKED_STATUSES.includes(sale.status)) {
       throw new BadRequestException(
@@ -686,6 +869,8 @@ export class SalesService {
       sale.slug = String(data.slug || '').trim() || slugify(sale.title);
     if (data?.description !== undefined)
       sale.description = data.description ? String(data.description) : null;
+    // PHASE 8B-2 — variantes multilingues (seulement si fournies).
+    this.applySaleTranslations(sale, data, false);
     if (data?.sellerName !== undefined)
       sale.sellerName = data.sellerName ? String(data.sellerName) : null;
     if (data?.status !== undefined)
@@ -700,6 +885,14 @@ export class SalesService {
       sale.depositAmount =
         data.depositAmount != null ? String(data.depositAmount) : null;
     if (data?.isFeatured !== undefined) sale.isFeatured = !!data.isFeatured;
+    // Override commission (admin/superviseur) — modifiable tant que la vente n'est pas publiée.
+    if (data?.commissionOverrideEnabled !== undefined) {
+      sale.commissionOverrideEnabled = data.commissionOverrideEnabled === true;
+      sale.commissionOverridePercent =
+        sale.commissionOverrideEnabled && data?.platformCommissionPercent != null
+          ? String(data.platformCommissionPercent)
+          : null;
+    }
     if (data?.saleType !== undefined)
       sale.saleType = String(data.saleType || 'standard')
         .toLowerCase()
@@ -733,7 +926,9 @@ export class SalesService {
       );
     }
 
-    await this.salesRepository.save(sale);
+    // PHASE 8B-2 — save atomique + historisation du diff de traductions réel
+    // (rollback si l'historisation échoue).
+    await this.saveSaleWithTranslationAudit(sale, translationsBefore, actor);
 
     // Cascade status change to all non-terminal lots of this sale
     if (data?.status !== undefined && sale.status !== previousStatus) {
@@ -772,8 +967,21 @@ export class SalesService {
   }
 
   /** Supervisor/admin action: set sale to active and propagate to all its lots */
+  /**
+   * Garde-fou publication : refuse un titre se terminant par « (Copie) » —
+   * vestige d'une duplication non renommée. Évite de publier « … (Copie) ».
+   */
+  private assertTitleNotCopy(sale: Sale): void {
+    if (/\(\s*copie\s*\)\s*$/i.test(String(sale?.title || ''))) {
+      throw new BadRequestException(
+        'Le titre de la vente se termine par « (Copie) ». Renommez la vente (retirez « (Copie) ») avant de la publier.',
+      );
+    }
+  }
+
   async activate(id: string, actor?: any): Promise<any> {
     const sale = await this.findOneEntity(id);
+    this.assertTitleNotCopy(sale);
 
     // Guard: a sale must have at least one lot before it can be activated
     const lotCountRows = await this.dataSource.query(
@@ -786,6 +994,9 @@ export class SalesService {
         "Impossible d'activer cette vente : elle ne contient aucun lot.",
       );
     }
+
+    // Guard : chaque lot doit avoir un PRIX DE DÉPART > 0 avant publication.
+    await this.assertLotsHaveStartingPrice(id);
 
     // Guard : date de début dans le futur
     if (sale.startsAt && new Date(sale.startsAt) > new Date()) {
@@ -928,19 +1139,49 @@ export class SalesService {
       [saleId],
     );
     if (lots.length === 0) return;
+
+    // Override VENTE (admin/superviseur) : si activé, on gèle le taux de la vente sur TOUS
+    // les lots (au lieu du taux par catégorie). Lu directement sur la table sales.
+    const saleRow = (
+      await this.dataSource.query(
+        `SELECT commission_override_enabled, commission_override_percent
+           FROM mazadtn.sales WHERE id = $1 LIMIT 1`,
+        [saleId],
+      )
+    )?.[0];
+    const overrideOn = saleRow?.commission_override_enabled === true;
+    const overrideRate = Number(saleRow?.commission_override_percent);
+    const useOverride = overrideOn && Number.isFinite(overrideRate);
+
     const inputs: any[] = [];
     for (const lot of lots) {
-      const v2: any = await this.commissionEngine.resolveSellerCommissionRule(lot.category_id ?? null);
-      if (!v2 || v2.resolutionType === 'NONE' || v2.defaultConflict) {
-        throw new BadRequestException({
-          error: 'FINANCIAL_TERMS_LOCK_FAILED',
-          message: `Publication vente ${saleId} refusée : lot ${lot.id} — taux vendeur V2 non résoluble.`,
-        });
+      let sellerRatePercent: number;
+      let resolutionType: string;
+      let pricingRuleId: any = null;
+      let categoryUuid: any = lot.category_id;
+
+      if (useOverride) {
+        // Taux forcé au niveau vente → identique pour tous les lots.
+        sellerRatePercent = overrideRate;
+        resolutionType = 'SALE_OVERRIDE';
+        pricingRuleId = null;
+      } else {
+        const v2: any = await this.commissionEngine.resolveSellerCommissionRule(lot.category_id ?? null);
+        if (!v2 || v2.resolutionType === 'NONE' || v2.defaultConflict) {
+          throw new BadRequestException({
+            error: 'FINANCIAL_TERMS_LOCK_FAILED',
+            message: `Publication vente ${saleId} refusée : lot ${lot.id} — taux vendeur V2 non résoluble.`,
+          });
+        }
+        sellerRatePercent = Number(v2.sellerRatePercent);
+        resolutionType = v2.resolutionType;
+        pricingRuleId = v2.ruleId ?? null;
       }
+
       inputs.push({
         lotId: String(lot.id), saleId, sellerId: lot.seller_id ?? null,
-        categoryUuid: lot.category_id, pricingRuleId: v2.ruleId ?? null,
-        resolutionType: v2.resolutionType, sellerRatePercent: Number(v2.sellerRatePercent),
+        categoryUuid, pricingRuleId,
+        resolutionType, sellerRatePercent,
         engineVersion: 'V2', frozenBy: 'publication',
       });
     }
@@ -952,6 +1193,7 @@ export class SalesService {
   /** Admin action: set sale to upcoming (À venir) for future sales */
   async setUpcoming(id: string, actor?: any): Promise<any> {
     const sale = await this.findOneEntity(id);
+    this.assertTitleNotCopy(sale);
 
     if (SalesService.LOCKED_STATUSES.includes(sale.status)) {
       throw new BadRequestException(
@@ -1159,6 +1401,7 @@ export class SalesService {
     data: { startsAt?: string; endsAt?: string },
   ): Promise<any> {
     const sale = await this.findOneEntity(id);
+    this.assertTitleNotCopy(sale);
 
     if (sale.status !== 'pending') {
       throw new BadRequestException(
@@ -1212,6 +1455,9 @@ export class SalesService {
         'Impossible de publier cette vente : elle ne contient aucun lot.',
       );
     }
+
+    // Garde-fou : chaque lot doit avoir un PRIX DE DÉPART > 0 avant publication.
+    await this.assertLotsHaveStartingPrice(id);
 
     if (data?.startsAt) sale.startsAt = new Date(data.startsAt);
     if (data?.endsAt) sale.endsAt = new Date(data.endsAt);
@@ -1290,6 +1536,32 @@ export class SalesService {
   }
 
   /** Propagate sale status to all lots that are not in a terminal bid state */
+  /**
+   * Garde-fou publication : refuse si un lot NON terminal n'a pas de PRIX DE DÉPART > 0.
+   * Appelé sur tous les chemins de publication (activate + legal supervisorPublish) pour
+   * éviter qu'un lot sans mise à prix ne parte en enchères. Lève avec la liste des lots.
+   */
+  async assertLotsHaveStartingPrice(saleId: string): Promise<void> {
+    const rows = await this.dataSource.query(
+      `SELECT id, title FROM mazadtn.lots
+        WHERE sale_id = $1 AND deleted_at IS NULL
+          AND status NOT IN ('sold','unsold','closed','cancelled','rejected')
+          AND (starting_price IS NULL OR starting_price::numeric <= 0)
+        ORDER BY created_at ASC`,
+      [saleId],
+    );
+    if (rows.length > 0) {
+      const titles = rows
+        .map((r: any) => r.title || r.id)
+        .slice(0, 10)
+        .join(', ');
+      throw new BadRequestException({
+        error: 'LOT_STARTING_PRICE_REQUIRED',
+        message: `Publication impossible : ${rows.length} lot(s) sans prix de départ (> 0) — ${titles}. Renseignez un prix de départ pour chaque lot avant de valider la vente.`,
+      });
+    }
+  }
+
   private async cascadeStatusToLots(
     saleId: string,
     newStatus: string,
@@ -1327,6 +1599,10 @@ export class SalesService {
       Math.random().toString(36).slice(2, 7);
     copy.description = original.description;
     copy.sellerName = original.sellerName;
+    // Hériter du RESPONSABLE de la vente d'origine (created_by / created_by_role) :
+    // sinon la copie est orpheline (« sans responsable ») — détecté par l'audit R-A7.
+    copy.createdBy = original.createdBy ?? null;
+    copy.createdByRole = original.createdByRole ?? null;
     copy.status = 'preparation';
     copy.startsAt = null;
     copy.endsAt = null;
@@ -1341,6 +1617,112 @@ export class SalesService {
       [saved.id],
     );
 
+    // ── Reprise des lots INVENDUS de la vente d'origine ──────────────────────
+    // À la duplication d'une vente (typiquement une vente clôturée), on re-crée
+    // ses lots restés « unsold » dans la nouvelle vente, avec :
+    //  - un NOUVEAU numéro de lot séquentiel (1, 2, 3…) ;
+    //  - une référence Lot-{nouveau numéro de vente}-{séquence} ;
+    //  - remise à zéro enchère (prix courant = prix départ, 0 enchère, statut
+    //    'preparation', dates nulles) ; les photos sont recopiées.
+    // Seuls les 'unsold' sont repris (les 'sold' sont déjà écoulés).
+    try {
+      const [newRef] = await this.dataSource.query(
+        `SELECT sale_number FROM mazadtn.sale_references WHERE sale_id = $1`,
+        [saved.id],
+      );
+      const newSaleNumber = newRef?.sale_number ?? null;
+
+      const unsoldLots = await this.lotsRepository.find({
+        where: { saleId: id, status: 'unsold' } as any,
+        order: { createdAt: 'ASC' } as any,
+      });
+
+      let seq = 0;
+      for (const orig of unsoldLots) {
+        seq += 1;
+        const lotCopy = new Lot();
+        lotCopy.title = orig.title;
+        lotCopy.slug =
+          slugify(orig.title || 'lot') + '-' + Math.random().toString(36).slice(2, 7);
+        lotCopy.lotNumber = String(seq);
+        lotCopy.reference = newSaleNumber ? `Lot-${newSaleNumber}-${seq}` : null;
+        lotCopy.description = orig.description;
+        lotCopy.sellerId = orig.sellerId;
+        lotCopy.sellerName = orig.sellerName;
+        lotCopy.locationCity = orig.locationCity;
+        lotCopy.locationGovernorate = orig.locationGovernorate;
+        // Nouveau prix de départ = prix du DERNIER enchérisseur (meilleure offre
+        // reçue) si le lot avait des enchères — ces invendus ont un prix de
+        // réserve non atteint, on repart donc de la dernière offre plutôt que du
+        // prix de départ initial. Sinon (aucune enchère), on garde le prix de départ.
+        const origStartNum = Number(orig.startingPrice) || 0;
+        const lastBidNum = Number(orig.currentPrice) || 0;
+        const hadBids = Number(orig.bidCount) > 0;
+        const newStartingPrice =
+          hadBids && lastBidNum > origStartNum ? orig.currentPrice : orig.startingPrice;
+        lotCopy.startingPrice = newStartingPrice;
+        lotCopy.currentPrice = newStartingPrice; // remise à zéro sur le nouveau départ
+        lotCopy.bidIncrementAmount = orig.bidIncrementAmount;
+        lotCopy.reservePrice = orig.reservePrice;
+        lotCopy.buyerFeePercent = '0'; // ne jamais recopier un buyer_fee historique
+        lotCopy.vatApplicable = orig.vatApplicable;
+        lotCopy.autoBiddingEnabled = orig.autoBiddingEnabled;
+        lotCopy.autoExtendMinutes = orig.autoExtendMinutes;
+        lotCopy.isFeatured = false;
+        lotCopy.status = 'preparation';
+        lotCopy.condition = orig.condition;
+        lotCopy.startsAt = null;
+        lotCopy.endsAt = null;
+        lotCopy.bidCount = 0;
+        lotCopy.viewCount = 0;
+        lotCopy.imageUrl = orig.imageUrl;
+        lotCopy.categoryId = orig.categoryId;
+        lotCopy.saleId = saved.id;
+
+        const savedLot = await this.lotsRepository.save(lotCopy);
+
+        // Recopier les photos du lot (galerie).
+        await this.dataSource
+          .query(
+            `INSERT INTO mazadtn.lot_photos (lot_id, url, position)
+             SELECT $1, url, position FROM mazadtn.lot_photos WHERE lot_id = $2`,
+            [savedLot.id, orig.id],
+          )
+          .catch(() => {});
+      }
+    } catch (e: any) {
+      // Non bloquant : la vente est dupliquée même si la reprise des lots échoue.
+      // (L'admin pourra ajouter/dupliquer les lots manuellement.)
+      // eslint-disable-next-line no-console
+      console.error(`[sales.duplicate] reprise lots invendus échouée: ${e?.message}`);
+    }
+
+    const [enriched] = await this.enrichWithReference([saved]);
+    return enriched;
+  }
+
+  /**
+   * Assigne un RESPONSABLE (created_by) à une vente — corrige l'anomalie d'audit
+   * R-A7 « vente sans responsable ». Endpoint dédié (PATCH bloque created_by).
+   */
+  async assignResponsible(id: string, userId: string, fallbackRole?: string | null): Promise<any> {
+    if (!userId) {
+      throw new BadRequestException('Un utilisateur responsable est requis.');
+    }
+    const sale = await this.findOneEntity(id); // 404 si introuvable
+    // Le rôle enregistré = rôle RÉEL de l'utilisateur assigné (superviseur/vendeur/admin),
+    // avec repli sur le rôle de l'appelant (cas « m'assigner »).
+    let role = fallbackRole ?? null;
+    try {
+      const [u] = await this.dataSource.query(
+        `SELECT role FROM mazadtn.users WHERE id = $1`,
+        [userId],
+      );
+      if (u?.role) role = String(u.role).toLowerCase();
+    } catch { /* repli fallbackRole */ }
+    sale.createdBy = userId;
+    if (role) sale.createdByRole = role;
+    const saved = await this.salesRepository.save(sale);
     const [enriched] = await this.enrichWithReference([saved]);
     return enriched;
   }
@@ -1380,16 +1762,35 @@ export class SalesService {
     (sale as any).deletedReason = reason || 'Suppression demandée';
     await this.salesRepository.save(sale);
 
+    // CASCADE (2026-08-04) : soft-delete des LOTS liés. Une vente supprimée doit
+    // entraîner la suppression de ses lots (sinon lots orphelins toujours visibles).
+    // La vente n'étant supprimable que si NON publiée/clôturée (LOCKED_STATUSES),
+    // ses lots ne sont jamais 'sold' → cascade sûre. Best-effort : n'échoue pas
+    // la suppression de la vente si l'update lots rencontre un souci.
+    let deletedLots = 0;
+    try {
+      const rows = await this.dataSource.query(
+        `UPDATE mazadtn.lots
+            SET deleted_at = NOW(), updated_at = NOW()
+          WHERE sale_id = $1 AND deleted_at IS NULL
+          RETURNING id`,
+        [id],
+      );
+      deletedLots = Array.isArray(rows) ? rows.length : 0;
+    } catch {
+      /* best-effort : ne pas échouer la suppression de la vente */
+    }
+
     // Trace versionnée du soft delete
     await this.safeCreateSaleVersion({
       sale,
       eventType: 'deleted',
       actor,
       reason: reason || 'Suppression (soft delete)',
-      metadata: { hardDelete: false, deletedBy: actorId },
+      metadata: { hardDelete: false, deletedBy: actorId, cascadedLots: deletedLots },
     });
 
-    return { success: true, id, softDeleted: true };
+    return { success: true, id, softDeleted: true, deletedLots } as any;
   }
 
   /**

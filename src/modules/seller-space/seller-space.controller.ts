@@ -109,4 +109,36 @@ export class SellerSpaceController {
   deleteLot(@Param('id') id: string, @Req() req: any) {
     return this.sellerSpaceService.deleteLot(id, req.user.sub);
   }
+
+  // ── Modèles de lot ───────────────────────────────────────────────────────────
+  @Get('lot-templates')
+  getLotTemplates(@Req() req: any) {
+    return this.sellerSpaceService.getLotTemplates(req.user.sub);
+  }
+
+  @Post('lot-templates')
+  @Throttle(SELLER_MUTATION_THROTTLE)
+  createLotTemplate(@Req() req: any, @Body() body: any) {
+    return this.sellerSpaceService.createLotTemplate(req.user.sub, body);
+  }
+
+  @Delete('lot-templates/:id')
+  @Throttle(SELLER_MUTATION_THROTTLE)
+  deleteLotTemplate(@Param('id') id: string, @Req() req: any) {
+    return this.sellerSpaceService.deleteLotTemplate(req.user.sub, id);
+  }
+
+  // ── Sécurité / compte ────────────────────────────────────────────────────────
+  @Get('account')
+  getAccount(@Req() req: any) {
+    return this.sellerSpaceService.getAccountInfo(req.user.sub);
+  }
+
+  @Post('account/change-password')
+  @Throttle(SELLER_MUTATION_THROTTLE)
+  changePassword(@Req() req: any, @Body() body: any) {
+    return this.sellerSpaceService.changePassword(
+      req.user.sub, body?.currentPassword, body?.newPassword,
+    );
+  }
 }

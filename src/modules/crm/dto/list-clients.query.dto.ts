@@ -36,11 +36,38 @@ export class ListClientsQueryDto {
   @IsBooleanString({ message: 'blacklist doit être true/false.' })
   blacklist?: string;
 
+  /** 'true' → clients ACTIFS (customer_status ACTIVE ou VIP, non blacklistés) — aligné sur les compteurs du dashboard. */
+  @IsOptional()
+  @IsBooleanString({ message: 'active doit être true/false.' })
+  active?: string;
+
   /** Recherche texte (référence CRM). */
   @IsOptional()
   @IsString()
   @MaxLength(80)
   q?: string;
+
+  /** Recherche multi-champs (Nom / Email / Téléphone) combinés via `match`. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  name?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(160)
+  email?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  phone?: string;
+
+  /** Combinateur des champs name/email/phone : 'ET' (tous) ou 'OU' (au moins un). Défaut OU. */
+  @IsOptional()
+  @IsString()
+  @MaxLength(2)
+  match?: string;
 
   @IsOptional()
   @Type(() => Number)

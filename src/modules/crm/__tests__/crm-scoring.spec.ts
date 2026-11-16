@@ -61,12 +61,12 @@ describe('CrmScoringService.computeScores', () => {
     expect(r.trustScore).toBeLessThan(50);
   });
 
-  it('1 impayé → risque MEDIUM', () => {
+  it('1 impayé (défaut de paiement) → risque HIGH', () => {
     const r = svc.computeScores(
       agg({ bidsCount: 1, purchasesCount: 1, latePaymentsCount: 1, lastActivityAt: NOW }),
       NOW,
     );
-    expect(r.riskLevel).toBe(CrmRiskLevel.MEDIUM);
+    expect(r.riskLevel).toBe(CrmRiskLevel.HIGH);
   });
 
   it('litiges multiples → risque HIGH', () => {

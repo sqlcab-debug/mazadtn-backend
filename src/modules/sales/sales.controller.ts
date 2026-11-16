@@ -171,8 +171,8 @@ export class SalesController {
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.SUPERVISOR, UserRole.BAILIFF)
   @Patch(':id')
-  async update(@Param('id') id: string, @Body() body: UpdateSaleDto) {
-    return this.salesService.update(id, body);
+  async update(@Param('id') id: string, @Body() body: UpdateSaleDto, @Req() req: any) {
+    return this.salesService.update(id, body, req?.user);
   }
 
   @UseGuards(JwtAuthGuard, RolesGuard)
@@ -180,6 +180,25 @@ export class SalesController {
   @Post(':id/duplicate')
   async duplicate(@Param('id') id: string) {
     return this.salesService.duplicate(id);
+  }
+
+  /**
+   * POST /sales/:id/assign-responsible — assigne un RESPONSABLE à la vente
+   * (sales.created_by), corrige l'anomalie d'audit R-A7 « vente sans responsable ».
+   * Endpoint DÉDIÉ car PATCH /sales bloque created_by (anti mass-assignment).
+   * Sans userId dans le body → assigne l'utilisateur courant (« m'assigner »).
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN, UserRole.SUPERVISOR)
+  @Post(':id/assign-responsible')
+  async assignResponsible(
+    @Param('id') id: string,
+    @Req() req: any,
+    @Body() body?: { userId?: string },
+  ) {
+    const targetUserId = body?.userId || req?.user?.sub;
+    const role = req?.user?.role ? String(req.user.role).toLowerCase() : null;
+    return this.salesService.assignResponsible(id, targetUserId, role);
   }
 
   /**

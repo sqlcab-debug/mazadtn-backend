@@ -7,6 +7,7 @@
   "license": "UNLICENSED",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
+    "postbuild": "node scripts/copy-assets.js",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "node -r ts-node/register -r tsconfig-paths/register src/main.ts",
     "start:dev": "node --watch -r ts-node/register -r tsconfig-paths/register src/main.ts",
@@ -35,6 +36,7 @@
     "@nestjs/throttler": "^6.4.0",
     "@nestjs/typeorm": "^11.0.0",
     "@nestjs/websockets": "^11.1.16",
+    "@socket.io/redis-adapter": "^8.3.0",
     "@types/nodemailer": "^8.0.0",
     "@types/qrcode": "^1.5.6",
     "@types/speakeasy": "^2.0.10",
@@ -45,6 +47,7 @@
     "class-validator": "^0.15.1",
     "geoip-lite": "^2.0.3",
     "google-auth-library": "^9.15.1",
+    "ldapts": "^7.0.0",
     "ioredis": "^5.11.1",
     "multer": "^2.1.1",
     "nodemailer": "^8.0.5",

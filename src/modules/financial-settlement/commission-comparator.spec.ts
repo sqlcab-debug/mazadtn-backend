@@ -32,7 +32,7 @@ describe('PALIER 2.8 — comparateur bidirectionnel', () => {
     expect(r.officialEngine).toBe('F0');
     expect(r.comparisonEngine).toBe('V2');
     expect(r.comparisonDirection).toBe('V2 - F0');
-    expect(r.commissionDifference).toBe(20); // 70 − 50
+    expect(r.commissionDifference).toBe(23.8); // 83.3 − 59.5
   });
 
   it('CMP-02 — V2 officiel / F0 comparateur (diff = F0 − V2)', () => {
@@ -40,13 +40,13 @@ describe('PALIER 2.8 — comparateur bidirectionnel', () => {
     expect(r.officialEngine).toBe('V2');
     expect(r.comparisonEngine).toBe('F0');
     expect(r.comparisonDirection).toBe('F0 - V2');
-    expect(r.commissionDifference).toBe(-20); // 50 − 70
+    expect(r.commissionDifference).toBe(-23.8); // 59.5 − 83.3
   });
 
   it('CMP-03 — orientation stricte comparison − official sur tous les champs', () => {
     const r = compareCommissionDecisions(ctx('V2', 'F0', decision('V2', 1000, 7), decision('F0', 1000, 5)));
     expect(r.rateDifference).toBe(-2); // 5 − 7
-    expect(r.sellerNetDifference).toBe(20); // 950 − 930
+    expect(r.sellerNetDifference).toBe(23.8); // 940.5 − 916.7
     expect(r.buyerFeeDifference).toBe(0);
   });
 
@@ -94,8 +94,8 @@ describe('PALIER 2.8 — comparateur bidirectionnel', () => {
 
   it('CMP-10 — seller net comparé', () => {
     const r = compareCommissionDecisions(ctx('F0', 'V2', decision('F0', 1000, 5), decision('V2', 1000, 5)));
-    expect(r.officialSellerNetAmount).toBe(950);
-    expect(r.comparisonSellerNetAmount).toBe(950);
+    expect(r.officialSellerNetAmount).toBe(940.5);
+    expect(r.comparisonSellerNetAmount).toBe(940.5);
     expect(r.sellerNetDifference).toBe(0);
   });
 

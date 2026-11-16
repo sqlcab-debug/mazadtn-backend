@@ -14,6 +14,7 @@ import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { getRepositoryToken, getDataSourceToken } from '@nestjs/typeorm';
 import { SalesService } from './sales.service';
 import { Sale } from './entities/sale.entity';
+import { Lot } from '../lots/entities/lot.entity';
 
 /* ─── Mocks helpers ─── */
 
@@ -62,6 +63,7 @@ describe('SalesService — Phase 2A hardening', () => {
       providers: [
         SalesService,
         { provide: getRepositoryToken(Sale), useValue: salesRepo },
+        { provide: getRepositoryToken(Lot), useValue: { find: jest.fn(), save: jest.fn(), findOne: jest.fn(), createQueryBuilder: jest.fn() } },
         { provide: getDataSourceToken(), useValue: dataSource },
       ],
     }).compile();
@@ -393,7 +395,7 @@ describe('SalesService — Phase 2A hardening', () => {
         .overrideProvider(SalesService)
         .useFactory({
           factory: () =>
-            new SalesService(salesRepo, dataSource, versioningSpy as any),
+            new SalesService(salesRepo, {} as any, dataSource, versioningSpy as any),
         })
         .compile();
       service = mod.get<SalesService>(SalesService);
@@ -419,11 +421,12 @@ describe('SalesService — Phase 2A hardening', () => {
       salesRepo.findOne.mockResolvedValue(
         makeSale({ status: 'pending', saleType: 'standard' }),
       );
-      dataSource.query
-        .mockResolvedValueOnce([{ status: 'published' }]) // legal_reviews → gate OK
-        .mockResolvedValueOnce([{ cnt: 2 }]) // lots count > 0
-        .mockResolvedValueOnce([{ cnt: 2 }]) // snapshot lotsCount
-        .mockResolvedValue([]); // cascades suivantes
+      dataSource.query.mockImplementation((sql: string) => {
+        if (/legal_review/i.test(sql)) return Promise.resolve([{ status: 'published' }]); // gate OK
+        if (/starting_price/i.test(sql)) return Promise.resolve([]); // tous les lots ont un prix de départ (> 0)
+        if (/COUNT\(\*\)::int AS cnt FROM mazadtn\.lots/i.test(sql)) return Promise.resolve([{ cnt: 2 }]); // lots count / snapshot lotsCount
+        return Promise.resolve([]); // cascades suivantes
+      });
 
       await service.supervisorPublish('11111111-1111-1111-1111-111111111111', {});
 
@@ -476,6 +479,35 @@ describe('SalesService — Phase 2A hardening', () => {
       expect(savedSale.deletedBy).toBe('user-admin');
       expect(savedSale.deletedReason).toBe('Fraude détectée');
       expect((result as any).softDeleted).toBe(true);
+    });
+
+    test('remove() soft-delete EN CASCADE les lots liés (bug 2026-08-04)', async () => {
+      const sale = makeSale({ status: 'preparation' });
+      salesRepo.findOne.mockResolvedValue(sale);
+      salesRepo.save = jest.fn((s) => Promise.resolve(s));
+      // L'UPDATE des lots renvoie les ids soft-deleted (RETURNING id).
+      dataSource.query.mockImplementation((sql: string) => {
+        if (/UPDATE\s+mazadtn\.lots/i.test(sql) && /deleted_at/i.test(sql)) {
+          return Promise.resolve([{ id: 'lot-1' }, { id: 'lot-2' }]);
+        }
+        return Promise.resolve([]);
+      });
+
+      const result = await service.remove(
+        '11111111-1111-1111-1111-111111111111',
+        { sub: 'user-admin', role: 'admin' },
+      );
+
+      // Un UPDATE lots ... SET deleted_at ... WHERE sale_id a bien été émis
+      const lotsUpdate = dataSource.query.mock.calls.find(
+        (c: any[]) =>
+          /UPDATE\s+mazadtn\.lots/i.test(String(c[0])) &&
+          /deleted_at/i.test(String(c[0])) &&
+          /sale_id\s*=\s*\$1/i.test(String(c[0])),
+      );
+      expect(lotsUpdate).toBeDefined();
+      expect(lotsUpdate[1]).toEqual(['11111111-1111-1111-1111-111111111111']);
+      expect((result as any).deletedLots).toBe(2);
     });
 
     test('remove() refuse si vente déjà supprimée', async () => {

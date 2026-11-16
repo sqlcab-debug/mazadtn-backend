@@ -176,7 +176,10 @@ export class UploadsController {
       }
     }
 
-    const s3Key = `documents/${finalFilename}`;
+    // Sous le préfixe `uploads/` : SEUL ce préfixe est public dans la bucket policy
+    // (mazadtn-prod-uploads/uploads/*). Un PDF sous `documents/` renverrait 403 →
+    // la carte fiscale ne serait pas consultable. Aligné sur les images (uploads/seller-lots/).
+    const s3Key = `uploads/documents/${finalFilename}`;
     const publicUrl = await uploadToS3(finalBuffer, s3Key, contentType);
 
     this.logger.log(`Document uploaded to S3: ${s3Key}`);

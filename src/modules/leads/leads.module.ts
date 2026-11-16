@@ -7,6 +7,7 @@ import { LeadImportService } from './lead-import.service';
 import { LeadImportController } from './lead-import.controller';
 import { FacebookLeadService } from './facebook-lead.service';
 import { FacebookWebhookController } from './facebook-webhook.controller';
+import { ActivationReminderService } from './activation-reminder.service';
 
 /**
  * Leads — import de prospects externes (ex. Facebook Lead Ads) → provisionne un
@@ -17,7 +18,7 @@ import { FacebookWebhookController } from './facebook-webhook.controller';
 @Module({
   imports: [TypeOrmModule.forFeature([User]), CrmModule, EmailModule],
   controllers: [LeadImportController, FacebookWebhookController],
-  providers: [LeadImportService, FacebookLeadService],
+  providers: [LeadImportService, FacebookLeadService, ActivationReminderService],
   exports: [LeadImportService],
 })
 export class LeadsModule {}

@@ -232,13 +232,13 @@ describe('F0.1 — chaîne résolution → validation → calcul (cohérence bou
       bailiffCommissionPercent: r.bailiffCommissionPercent,
       bailiffCommissionFixedTtc: r.bailiffCommissionFixedTtc,
     });
-    expect(c.platformCommissionTtc).toBe(5000); // 5 %
+    expect(c.platformCommissionTtc).toBe(5950); // 5 % HT 5000 + TVA 950
     expect(c.bailiffCommissionTtc).toBe(30000); // 30 %
-    expect(c.sellerNetAmount).toBe(65000); // 100000 − 5000 − 30000
+    expect(c.sellerNetAmount).toBe(64050); // 100000 − 5950 − 30000
     expect(c.buyerPaidAmount).toBe(100000); // aucun supplément acheteur
   });
 
-  it('vente volontaire forfait 500 : net 94500 (adj 100000, MazadTN 5 %)', () => {
+  it('vente volontaire forfait 500 : net 93550 (adj 100000, MazadTN 5 %)', () => {
     const r = resolveCreateTerms(
       { platformCommissionPercent: 5, bailiffCommissionFixedTtc: 500 },
       'seller',
@@ -251,7 +251,7 @@ describe('F0.1 — chaîne résolution → validation → calcul (cohérence bou
       bailiffCommissionFixedTtc: r.bailiffCommissionFixedTtc,
     });
     expect(c.bailiffCommissionTtc).toBe(500);
-    expect(c.sellerNetAmount).toBe(94500);
+    expect(c.sellerNetAmount).toBe(93550); // 100000 − 5950 (HT 5000 + TVA 950) − 500
   });
 });
 

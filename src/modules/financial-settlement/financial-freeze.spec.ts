@@ -81,7 +81,7 @@ describe('PALIER 3.0.3 — gel financier par lot', () => {
     const res = await s.createSettlementForLot(lot as any, 'VOLUNTARY', null, { officialSellerRatePercent: 5, engine: 'V2' } as any);
     expect(res).toBeTruthy();
     expect(Number(res!.platformCommissionPercent)).toBe(1);
-    expect(Number(res!.sellerNetAmount)).toBe(990);
+    expect(Number(res!.sellerNetAmount)).toBe(988.1); // 1000 − 11.9 (HT 10 + TVA 1.9)
     expect(Number(res!.buyerPaidAmount)).toBe(1000);
   });
 
@@ -103,7 +103,7 @@ describe('PALIER 3.0.3 — gel financier par lot', () => {
     const lot = { id: 'lot-12', sale_id: 'sale-1', current_price: 1000 };
     const res = await s.createSettlementForLot(lot as any, 'VOLUNTARY', null, { officialSellerRatePercent: 2, engine: 'V2' } as any);
     expect(Number(res!.platformCommissionPercent)).toBe(1);
-    expect(Number(res!.sellerNetAmount)).toBe(990);
+    expect(Number(res!.sellerNetAmount)).toBe(988.1); // 1000 − 11.9 (HT 10 + TVA 1.9)
   });
 
   it('SET-04 flag OFF : comportement historique (utilise opts live)', async () => {
@@ -112,7 +112,7 @@ describe('PALIER 3.0.3 — gel financier par lot', () => {
     const lot = { id: 'lot-13', sale_id: 'sale-1', current_price: 1000 };
     const res = await s.createSettlementForLot(lot as any, 'VOLUNTARY', null, { officialSellerRatePercent: 5, engine: 'V2' } as any);
     expect(Number(res!.platformCommissionPercent)).toBe(5);
-    expect(Number(res!.sellerNetAmount)).toBe(950);
+    expect(Number(res!.sellerNetAmount)).toBe(940.5); // 1000 − 59.5 (HT 50 + TVA 9.5)
   });
 
   it('SET-05 gel imposé + snapshot INCOMPLET → FINANCIAL_TERMS_INVALID', async () => {
@@ -154,7 +154,7 @@ describe('PALIER 3.0.3 — gel financier par lot', () => {
     await expect(s.freezeSaleLotsFinancials([])).rejects.toMatchObject({ response: { error: 'FINANCIAL_TERMS_LOCK_FAILED' } });
   });
 
-  it('SET-06 3 % figé (PARENT) → commission 30 / net 970 / buyer 0', async () => {
+  it('SET-06 3 % figé (PARENT) → commission 35.7 (HT 30 + TVA 5.7) / net 964.3 / buyer 0', async () => {
     process.env.COMMISSION_FREEZE_ENFORCED = 'true';
     const snap = makeSnapshotRepo();
     snap.store.set('lot-16', { id: 's16', lotId: 'lot-16', sellerRate: 0.03, buyerRate: 0, engineVersion: 'V2', resolutionType: 'PARENT', frozenAt: new Date() });
@@ -162,7 +162,7 @@ describe('PALIER 3.0.3 — gel financier par lot', () => {
     const lot = { id: 'lot-16', sale_id: 'sale-1', current_price: 1000 };
     const res = await s.createSettlementForLot(lot as any, 'VOLUNTARY', null, { engine: 'V2' } as any);
     expect(Number(res!.platformCommissionPercent)).toBe(3);
-    expect(Number(res!.sellerNetAmount)).toBe(970);
+    expect(Number(res!.sellerNetAmount)).toBe(964.3); // 1000 − 35.7 (HT 30 + TVA 5.7)
     expect(Number(res!.buyerPaidAmount)).toBe(1000);
   });
 });

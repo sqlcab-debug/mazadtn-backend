@@ -30,6 +30,10 @@ import { MARKETING_AI_STATEMENTS } from './migrations/marketing-ai.ddl';
 import { CAMPAIGN_MANAGER_STATEMENTS } from './migrations/campaign-manager.ddl';
 import { DECISION_ENGINE_STATEMENTS } from './migrations/decision-engine.ddl';
 import { ML_READINESS_STATEMENTS } from './migrations/ml-readiness.ddl';
+import { TEMPORAL_COLLECTION_STATEMENTS } from './migrations/temporal-collection.ddl';
+import { CREATIFY_STATEMENTS } from './migrations/creatify.ddl';
+import { OPS_ERROR_WATCHER_STATEMENTS } from './migrations/ops-error-watcher.ddl';
+import { MULTILINGUAL_CONTENT_STATEMENTS } from './migrations/multilingual-content.ddl';
 
 @Injectable()
 export class MigrationsService implements OnApplicationBootstrap {
@@ -425,6 +429,79 @@ export class MigrationsService implements OnApplicationBootstrap {
          viewed_at   TIMESTAMPTZ NOT NULL DEFAULT NOW(),
          PRIMARY KEY (lot_id, viewer_key)
        )`,
+    );
+
+    // 2026-09-16 — Journalisation des questions visiteurs sur un lot (Q&R).
+    // ⚠️ Une table `lot_questions` LEGACY existait déjà en prod (schéma base44 :
+    // question_text/answer_text/buyer_name/buyer_email, + 8 lignes d'historique).
+    // On CONSERVE ce schéma (le code s'y aligne) et on AJOUTE seulement les colonnes
+    // manquantes (status, recipients, email_sent, answer_emailed, lot_title/ref) via
+    // ADD COLUMN IF NOT EXISTS → réparateur, idempotent, aucun historique perdu.
+    // Le CREATE ci-dessous ne sert qu'aux environnements neufs (mêmes noms de colonnes).
+    await this.run(
+      'lot_questions table',
+      `CREATE TABLE IF NOT EXISTS mazadtn.lot_questions (
+         id               UUID         PRIMARY KEY DEFAULT gen_random_uuid(),
+         lot_id           UUID,
+         buyer_user_id    UUID,
+         buyer_name       VARCHAR(160),
+         buyer_email      VARCHAR(200),
+         question_text    TEXT         NOT NULL,
+         answer_text      TEXT,
+         answered_by      UUID,
+         answered_by_name VARCHAR(160),
+         answered_at      TIMESTAMPTZ,
+         lot_title        TEXT,
+         lot_reference    TEXT,
+         recipients       TEXT,
+         email_sent       BOOLEAN      NOT NULL DEFAULT false,
+         answer_emailed   BOOLEAN      NOT NULL DEFAULT false,
+         status           VARCHAR(20)  NOT NULL DEFAULT 'open',
+         created_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW(),
+         updated_at       TIMESTAMPTZ  NOT NULL DEFAULT NOW()
+       )`,
+    );
+    // Colonnes manquantes sur la table LEGACY (no-op si déjà présentes / si table neuve).
+    await this.run(
+      'lot_questions add columns',
+      `ALTER TABLE mazadtn.lot_questions
+         ADD COLUMN IF NOT EXISTS lot_title      TEXT,
+         ADD COLUMN IF NOT EXISTS lot_reference  TEXT,
+         ADD COLUMN IF NOT EXISTS recipients     TEXT,
+         ADD COLUMN IF NOT EXISTS email_sent     BOOLEAN     NOT NULL DEFAULT false,
+         ADD COLUMN IF NOT EXISTS answer_emailed BOOLEAN     NOT NULL DEFAULT false,
+         ADD COLUMN IF NOT EXISTS status         VARCHAR(20) NOT NULL DEFAULT 'open',
+         ADD COLUMN IF NOT EXISTS updated_at     TIMESTAMPTZ NOT NULL DEFAULT NOW()`,
+    );
+    // Défaut d'id (au cas où la table legacy n'en aurait pas) → INSERT sans id OK.
+    await this.run(
+      'lot_questions id default',
+      `ALTER TABLE mazadtn.lot_questions ALTER COLUMN id SET DEFAULT gen_random_uuid()`,
+    );
+    // La table LEGACY avait buyer_user_id NOT NULL → bloquait les questions de
+    // visiteurs ANONYMES (pas d'id). On rend la colonne nullable (idempotent).
+    await this.run(
+      'lot_questions buyer_user_id nullable',
+      `ALTER TABLE mazadtn.lot_questions ALTER COLUMN buyer_user_id DROP NOT NULL`,
+    );
+    // Backfill statut des lignes historiques : répondues si answer_text non vide.
+    await this.run(
+      'lot_questions backfill status',
+      `UPDATE mazadtn.lot_questions
+          SET status = CASE
+            WHEN answer_text IS NOT NULL AND TRIM(answer_text) <> '' THEN 'answered'
+            ELSE 'open' END
+        WHERE status IS NULL OR status = ''`,
+    );
+    await this.run(
+      'idx_lot_questions_status',
+      `CREATE INDEX IF NOT EXISTS idx_lot_questions_status
+       ON mazadtn.lot_questions(status, created_at DESC)`,
+    );
+    await this.run(
+      'idx_lot_questions_lot',
+      `CREATE INDEX IF NOT EXISTS idx_lot_questions_lot
+       ON mazadtn.lot_questions(lot_id)`,
     );
 
     // 2026-08-16 — Présence temps réel des UTILISATEURS authentifiés.
@@ -1994,6 +2071,31 @@ export class MigrationsService implements OnApplicationBootstrap {
     // copie de données analytiques. Inertes tant que growth.ml.enabled est OFF. Aucune
     // prédiction ne déclenche d'action métier (shadow comparatif uniquement). ──
     for (const stmt of ML_READINESS_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+    // ── Phase 5 — Temporal Data Instrumentation : 3 tables ADDITIVES (snapshot IMMUABLE +
+    // outcome SÉPARÉ + audit). Idempotent, sans FK dure, aucune PII, aucune vue mêlant
+    // outcomes/snapshots. Inertes tant que growth.temporalCollection.enabled est OFF. ──
+    for (const stmt of TEMPORAL_COLLECTION_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+    // ── Connecteur Creatify (vidéos marketing IA, ARABIC_ONLY) : table ADDITIVE
+    // idempotente. Inerte tant que CREATIFY_ENABLED=false. Aucune FK dure. ──
+    for (const stmt of CREATIFY_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+    // ── Gardien d'exploitation : 1 table ADDITIVE idempotente (ops_error_events) +
+    // index. Capture des incidents backend (5xx) dédupliqués par empreinte. Sans FK
+    // dure, aucune PII sensible. Inerte tant que OPS_ERROR_WATCHER_ENABLED=false
+    // (aucune ligne écrite ; table vide). ──
+    for (const stmt of OPS_ERROR_WATCHER_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+    // ── PHASE 8B-1 : contenus multilingues (lots/ventes). 8 colonnes ADDITIVES
+    // nullable (title_ar/en, description_ar/en) + table content_translation_history.
+    // Strictement additif, sans backfill ; les champs FR d'origine restent canoniques
+    // et les variantes ne sont jamais injectées dans les snapshots signés/hachés. ──
+    for (const stmt of MULTILINGUAL_CONTENT_STATEMENTS) {
       await this.run(stmt.label, stmt.sql);
     }
   }

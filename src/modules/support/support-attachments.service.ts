@@ -1,8 +1,9 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
-import { S3Client, PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
+import { PutObjectCommand, GetObjectCommand } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { makeS3Client } from '../../common/aws/s3-client';
 import * as crypto from 'crypto';
 import { SupportAttachment } from './entities/support-attachment.entity';
 
@@ -44,7 +45,7 @@ export class SupportAttachmentsService {
   private readonly logger = new Logger(SupportAttachmentsService.name);
   private readonly region = process.env.AWS_REGION || 'eu-west-3';
   private readonly bucket = process.env.S3_UPLOADS_BUCKET || 'mazadtn-prod-uploads';
-  private readonly s3 = new S3Client({ region: this.region });
+  private readonly s3 = makeS3Client(this.region);
 
   constructor(
     @InjectRepository(SupportAttachment)

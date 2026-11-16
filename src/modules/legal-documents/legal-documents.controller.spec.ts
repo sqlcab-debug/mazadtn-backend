@@ -67,25 +67,63 @@ describe('LegalDocumentsController', () => {
     });
   });
 
-  describe('verifyByToken — @Public() endpoint', () => {
-    it('returns valid response for known token', async () => {
+  describe('verifyByToken — @Public() endpoint (page HTML)', () => {
+    // Mock Express Response
+    const mockRes = () => {
+      const headers: Record<string, string> = {};
+      return {
+        headers,
+        body: '' as string,
+        setHeader: jest.fn(function (this: any, k: string, v: string) {
+          headers[k] = v;
+        }),
+        send: jest.fn(function (this: any, html: string) {
+          this.body = html;
+          return this;
+        }),
+      };
+    };
+
+    it('renders a valid bilingual HTML verification page for a known token', async () => {
       const mockVerifyResponse = {
         valid: true,
         statusAr: 'الوثيقة صحيحة وغير معدلة',
         statusFr: 'Document valide et non altéré.',
         verifiedAt: new Date().toISOString(),
         message: 'Procès-verbal authentifié.',
+        document: {
+          id: '44444444-4444-4444-4444-444444444444',
+          documentNumber: 'PV-MAZADTN-2026-000042',
+          actionType: 'legal_resubmit',
+          generatedByRole: 'bailiff',
+          currentHash: 'a'.repeat(64),
+          qrVerificationToken: 'test-token',
+          createdAt: new Date('2026-08-03T09:30:00Z'),
+        },
       };
-      jest.spyOn(service, 'verifyByToken').mockResolvedValue(mockVerifyResponse);
+      jest.spyOn(service, 'verifyByToken').mockResolvedValue(mockVerifyResponse as any);
 
-      const result = await controller.verifyByToken('test-token');
+      const res = mockRes();
+      await controller.verifyByToken('test-token', res);
+
       expect(service.verifyByToken).toHaveBeenCalledWith('test-token');
-      expect(result.valid).toBe(true);
-      expect(result.statusAr).toBeTruthy();
-      expect(result.statusFr).toBeTruthy();
+      // En-têtes officiels
+      expect(res.setHeader).toHaveBeenCalledWith(
+        'Content-Type',
+        'text/html; charset=utf-8',
+      );
+      expect(res.headers['Content-Security-Policy']).toContain("script-src 'none'");
+      // Contenu HTML bilingue
+      expect(res.body).toContain('<!DOCTYPE html>');
+      expect(res.body).toContain('VÉRIFICATION OFFICIELLE');
+      expect(res.body).toContain('PV-MAZADTN-2026-000042');
+      expect(res.body).toContain('Document authentique et valide');
+      expect(res.body).toContain('Huissier de Justice'); // rôle FR
+      expect(res.body).toContain('a'.repeat(64)); // hash intégrité
+      expect(res.body).not.toContain('{{'); // aucun placeholder résiduel
     });
 
-    it('returns invalid response for unknown token', async () => {
+    it('renders an invalid page for an unknown token', async () => {
       const mockInvalidResponse = {
         valid: false,
         statusAr: 'الوثيقة غير موجودة',
@@ -93,10 +131,12 @@ describe('LegalDocumentsController', () => {
         verifiedAt: new Date().toISOString(),
         message: 'Token invalide.',
       };
-      jest.spyOn(service, 'verifyByToken').mockResolvedValue(mockInvalidResponse);
+      jest.spyOn(service, 'verifyByToken').mockResolvedValue(mockInvalidResponse as any);
 
-      const result = await controller.verifyByToken('unknown-token');
-      expect(result.valid).toBe(false);
+      const res = mockRes();
+      await controller.verifyByToken('unknown-token', res);
+      expect(res.body).toContain('Document invalide ou révoqué');
+      expect(res.body).toContain('Token invalide.');
     });
   });
 

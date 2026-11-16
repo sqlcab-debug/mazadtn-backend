@@ -1,4 +1,5 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { Cron } from '@nestjs/schedule';
 import { InjectRepository } from '@nestjs/typeorm';
 import { DataSource, Repository } from 'typeorm';
 import * as crypto from 'crypto';
@@ -104,6 +105,8 @@ export class CrmService {
     if (query.risk) add('p.risk_level = $?', query.risk);
     if (query.vip === 'true') add('p.customer_status = $?', CrmCustomerStatus.VIP);
     if (query.blacklist === 'true') where.push('p.is_blacklisted = true');
+    // Clients ACTIFS = ACTIVE ou VIP, non blacklistés (même définition que les compteurs du dashboard).
+    if (query.active === 'true') where.push("p.customer_status IN ('ACTIVE','VIP') AND p.is_blacklisted = false");
     if (query.type === 'SELLER') where.push("p.profile_type IN ('SELLER','BOTH')");
     if (query.type === 'BUYER') where.push("p.profile_type IN ('BUYER','BOTH')");
     if (query.q) {
@@ -111,6 +114,38 @@ export class CrmService {
       const i = params.length;
       where.push(`(p.crm_reference ILIKE $${i} OR u.email ILIKE $${i} OR u.first_name ILIKE $${i} OR u.last_name ILIKE $${i})`);
     }
+
+    // Recherche multi-champs Nom / Email / Téléphone, combinée en ET ou OU.
+    // Chaque champ non vide produit un prédicat ; le groupe est ANDé avec le reste.
+    const searchPreds: string[] = [];
+    const name = (query.name || '').trim();
+    const email = (query.email || '').trim();
+    const phoneDigits = (query.phone || '').replace(/\D/g, '');
+    if (name) {
+      params.push(`%${name}%`);
+      const i = params.length;
+      searchPreds.push(
+        `(u.first_name ILIKE $${i} OR u.last_name ILIKE $${i} ` +
+        `OR (COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')) ILIKE $${i} ` +
+        `OR p.crm_reference ILIKE $${i})`,
+      );
+    }
+    if (email) {
+      params.push(`%${email}%`);
+      searchPreds.push(`u.email ILIKE $${params.length}`);
+    }
+    if (phoneDigits.length >= 3) {
+      params.push(`%${phoneDigits}%`);
+      // Compare les chiffres seuls (tolère espaces/+216/tirets) sur phone + phone_mobile.
+      searchPreds.push(
+        `regexp_replace(COALESCE(u.phone,'') || ' ' || COALESCE(u.phone_mobile,''), '\\D', '', 'g') LIKE $${params.length}`,
+      );
+    }
+    if (searchPreds.length > 0) {
+      const joiner = String(query.match || 'OU').toUpperCase() === 'ET' ? ' AND ' : ' OR ';
+      where.push(`(${searchPreds.join(joiner)})`);
+    }
+
     const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
 
     const total = Number(
@@ -353,6 +388,30 @@ export class CrmService {
     const profile = await this.upsertProfile(userId);
     await this.audit('profile_synced', actor, profile.id, `Synchronisation profil ${profile.crmReference}`);
     return profile;
+  }
+
+  /**
+   * Recalcul AUTOMATIQUE de toutes les fiches CRM — tous les jours à 03h00 UTC
+   * (~04h00 Tunis, hors pics). Garantit que les scores/impayés/risque restent à
+   * jour sans intervention (ex. un défaut de paiement acté par le cron dunning
+   * apparaît le lendemain). Gaté : CRM activé + kill-switch CRM_AUTO_SYNC_ENABLED
+   * (ON par défaut ; mettre à 'false' pour désactiver). Best-effort, non bloquant.
+   */
+  @Cron('0 3 * * *')
+  async dailyAutoSync() {
+    if (!this.config.enabled) return;
+    if (String(process.env.CRM_AUTO_SYNC_ENABLED ?? 'true').trim().toLowerCase() === 'false') return;
+    try {
+      const r = await this.syncAll({
+        sub: 'system-cron',
+        role: 'system',
+        email: 'cron@mazadtn',
+        fullName: 'CRM auto-sync (cron)',
+      });
+      this.logger.log(`[CRM][auto-sync] ${r.processed}/${r.total} profils recalculés, ${r.errors} erreur(s)`);
+    } catch (e: any) {
+      this.logger.error(`[CRM][auto-sync] échec: ${e?.message}`);
+    }
   }
 
   async syncAll(actor: CrmActor) {

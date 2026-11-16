@@ -233,6 +233,24 @@ export class PricingController {
     return this.diagnostics.resolveCategoryRate(categoryId);
   }
 
+  /**
+   * LECTURE SEULE — taux de commission vendeur GLOBAL par défaut (sans catégorie),
+   * pour AFFICHAGE dans le formulaire de création de VENTE (qui n'a pas de catégorie).
+   * Reflète en direct la « Règle globale (défaut) » de l'admin. Buyer = 0 (figé).
+   */
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(
+    UserRole.SELLER,
+    UserRole.BAILIFF,
+    UserRole.SUPERVISOR,
+    UserRole.ADMIN,
+    UserRole.SUPER_ADMIN,
+  )
+  @Get('commission-default')
+  async getCommissionDefault() {
+    return this.diagnostics.resolveCategoryRate(null);
+  }
+
   /** Statistiques du cache mémoire (taille, hits, misses, invalidations, uptime, timings). */
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)

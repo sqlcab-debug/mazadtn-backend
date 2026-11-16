@@ -223,7 +223,12 @@ export class LeadImportService {
     }
 
     // Audit (best-effort, non bloquant).
+    // Un dry-run (simulation) ne crée aucun compte → on ne le journalise PAS comme
+    // un import réel (évite les faux « Import de prospects » en double dans l'activité).
     try {
+      if (dryRun) {
+        this.logger.log(`[LeadImport] dry-run non journalisé (simulation) source=${source}`);
+      } else {
       await this.dataSource.query(
         `INSERT INTO mazadtn.activity_logs (action, entity, actor_role, category, severity, snapshot_after)
          VALUES ('lead_import', 'users', 'admin', 'crm', 'INFO', $1::jsonb)`,
@@ -237,6 +242,7 @@ export class LeadImportService {
           }),
         ],
       );
+      }
     } catch {
       /* audit non critique */
     }

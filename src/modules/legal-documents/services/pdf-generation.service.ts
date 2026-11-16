@@ -33,7 +33,8 @@ import {
 
 export interface PdfDocumentInput {
   documentNumber: string;
-  documentNumberAr: string; // Format arabe: م.إ-مزاد-2026-000000001
+  documentNumberAr: string; // Format arabe: م.إ-مزاد تونس-2026-000000
+  documentId?: string | null; // PV 2.0 — UUID du document (certificat d'authenticité)
   actionType: LegalDocumentActionType;
   qrToken: string;
   generatedAt: Date;
@@ -41,6 +42,7 @@ export interface PdfDocumentInput {
   actor: {
     id: string;
     role: string;
+    civility?: string | null; // PV 2.0 — « Maître » pour l'huissier, sinon null
     email?: string | null;
     name?: string | null;
     // Identité professionnelle de l'huissier (depuis bailiff_offices)
@@ -138,6 +140,44 @@ const ROLE_LABELS_AR: Record<string, string> = {
   super_admin: 'مدير عام',
   seller: 'بائع',
 };
+
+/**
+ * PV 2.0 — Base légale (libellés configurables).
+ * Override possible via env LEGAL_DOCUMENTS_LEGAL_BASIS_JSON (tableau [{fr,ar}]),
+ * sinon valeurs par défaut ci-dessous. Aucune donnée métier inventée : ce sont
+ * les fondements réglementaires/contractuels du mandat.
+ */
+const DEFAULT_LEGAL_BASIS: { fr: string; ar: string }[] = [
+  {
+    fr: "Conditions Générales d'Utilisation de la plateforme MAZADTN",
+    ar: 'الشروط العامة لاستخدام منصة مزاد تونس',
+  },
+  {
+    fr: 'Règlement des ventes aux enchères de la plateforme MAZADTN',
+    ar: 'لائحة البيوع بالمزاد العلني لمنصة مزاد تونس',
+  },
+  {
+    fr: "Mandat de validation juridique confié à l'Huissier de Justice",
+    ar: 'التفويض بالمصادقة القانونية المُسند إلى العدل المنفذ',
+  },
+  {
+    fr: 'Réglementation tunisienne applicable aux ventes aux enchères',
+    ar: 'التشريع التونسي المنطبق على البيوع بالمزاد العلني',
+  },
+];
+
+function loadLegalBasis(): { fr: string; ar: string }[] {
+  const raw = process.env.LEGAL_DOCUMENTS_LEGAL_BASIS_JSON;
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length) return parsed;
+    } catch {
+      /* fallback défauts */
+    }
+  }
+  return DEFAULT_LEGAL_BASIS;
+}
 
 /** Traductions arabe des statuts de vente */
 const SALE_STATUS_AR: Record<string, string> = {
@@ -319,7 +359,7 @@ export class PdfGenerationService implements OnModuleInit {
           `sha256=${sha256.slice(0, 16)}… size=${buffer.length}B`,
       );
 
-      return { buffer, sha256, pageCount: 2, engine: 'puppeteer' };
+      return { buffer, sha256, pageCount: 3, engine: 'puppeteer' };
     } finally {
       await browser.close().catch(() => {});
     }
@@ -413,12 +453,28 @@ export class PdfGenerationService implements OnModuleInit {
           .stroke('#1a1a2e');
         doc.moveDown(0.3);
 
+        // PV 2.0 — Déclaration juridique
+        const civility = input.actor.civility || '';
+        const declName = [civility, input.actor.name].filter(Boolean).join(' ') || '—';
+        doc
+          .font('Helvetica-Oblique')
+          .fontSize(9)
+          .fillColor('#333')
+          .text(
+            `Je soussigné, ${declName}, Huissier de Justice territorialement compétent, ` +
+              `certifie avoir procédé à la validation juridique de la présente vente conformément ` +
+              `aux informations enregistrées dans la plateforme MAZADTN.`,
+            { align: 'justify' },
+          );
+        doc.moveDown(0.4);
+
         // Data rows
         this.drawPdfkitTable(
           doc,
-          '1. ACTION JURIDIQUE',
+          "1. DÉCLARATION & IDENTITÉ DE L'HUISSIER",
           [
             ['Action', actionLabel],
+            ['Civilité', input.actor.civility || '—'],
             ['Nom', input.actor.name || '—'],
             ['Rôle', this.roleFr(input.actor.role)],
             ['Email', input.actor.email || input.actor.id],
@@ -453,13 +509,26 @@ export class PdfGenerationService implements OnModuleInit {
         if (input.sale) {
           this.drawPdfkitTable(
             doc,
-            '2. VENTE AUX ENCHÈRES',
+            '2. MISSION CONFIÉE',
             [
-              ['Référence', input.sale.reference || input.sale.id],
+              ['Référence de la vente', input.sale.reference || input.sale.id],
               ['Titre', input.sale.title],
+              ['Organisateur / Vendeur', input.sale.sellerName || 'N/A'],
+              ['Nombre de lots', String(input.sale.lotsCount ?? 0)],
+              ['Objet de la mission', actionLabel],
+            ],
+            pageWidth,
+          );
+
+          this.drawPdfkitTable(
+            doc,
+            '3. CONSTATATIONS',
+            [
+              ['Vente', `${input.sale.title} (${input.sale.reference || input.sale.id})`],
               ['Statut', input.sale.status],
               ['Vendeur', input.sale.sellerName || 'N/A'],
               ['Lots', String(input.sale.lotsCount ?? 0)],
+              ['Validation', actionLabel],
             ],
             pageWidth,
           );
@@ -467,12 +536,24 @@ export class PdfGenerationService implements OnModuleInit {
 
         this.drawPdfkitTable(
           doc,
-          '3. PREUVES CRYPTOGRAPHIQUES',
+          '4. HORODATAGE OFFICIEL',
           [
+            ['Heure de Tunis / UTC', generatedAtStr],
+            ['Fuseau horaire', 'Africa/Tunis'],
+          ],
+          pageWidth,
+        );
+
+        this.drawPdfkitTable(
+          doc,
+          "5. CERTIFICAT D'AUTHENTICITÉ — PREUVES CRYPTOGRAPHIQUES",
+          [
+            ['N° officiel du PV', input.documentNumber],
+            ['Identifiant unique (UUID)', input.documentId || input.actor.id || 'N/A'],
             ['Algorithme', input.proofs.signatureAlgorithm],
             ['ID Signature', input.proofs.signatureId || 'N/A'],
             ['Hash précédent', this.truncHash(input.proofs.previousHash)],
-            ['Hash actuel', this.truncHash(input.proofs.currentHash)],
+            ['Empreinte SHA-256', this.truncHash(input.proofs.currentHash)],
           ],
           pageWidth,
         );
@@ -483,7 +564,8 @@ export class PdfGenerationService implements OnModuleInit {
           doc
             .font('Helvetica-Bold')
             .fontSize(10)
-            .text('5. QR CODE DE VÉRIFICATION', { align: 'center' });
+            .fillColor('#1a1a2e')
+            .text('6. QR CODE DE VÉRIFICATION EN LIGNE', { align: 'center' });
           doc.moveDown(0.3);
           const qrX = 50 + (pageWidth - 100) / 2;
           doc.image(qrBuffer, qrX, doc.y, { width: 100 });
@@ -495,6 +577,18 @@ export class PdfGenerationService implements OnModuleInit {
             .text(`${this.config.publicVerifyBaseUrl}/${input.qrToken}`, {
               align: 'center',
             });
+          doc.moveDown(0.8);
+
+          // PV 2.0 — Base légale (configurable)
+          const legalBasis = loadLegalBasis();
+          this.drawPdfkitTable(
+            doc,
+            '7. BASE LÉGALE',
+            legalBasis
+              .slice(0, 4)
+              .map((it, i) => [String(i + 1), it.fr] as [string, string]),
+            pageWidth,
+          );
         }
 
         // Footer
@@ -620,7 +714,22 @@ export class PdfGenerationService implements OnModuleInit {
       .replace(
         /\{\{WATERMARK_FR\}\}/g,
         this.escape(this.config.pdfWatermarkFr),
+      )
+      // PV 2.0 — civilité, UUID document
+      .replace(/\{\{ACTOR_CIVILITY\}\}/g, this.escape(input.actor.civility || '—'))
+      .replace(
+        /\{\{DOCUMENT_UUID\}\}/g,
+        this.escape(input.documentId || input.actor.id || 'N/A'),
       );
+
+    // PV 2.0 — base légale configurable (4 entrées fr/ar)
+    const legalBasis = loadLegalBasis();
+    for (let i = 0; i < 4; i++) {
+      const item = legalBasis[i] || { fr: '—', ar: '—' };
+      html = html
+        .replace(new RegExp(`\\{\\{LEGAL_BASIS_${i + 1}_FR\\}\\}`, 'g'), this.escape(item.fr))
+        .replace(new RegExp(`\\{\\{LEGAL_BASIS_${i + 1}_AR\\}\\}`, 'g'), this.escape(item.ar));
+    }
 
     // Conditional sale section
     if (hasSale && input.sale) {

@@ -66,10 +66,14 @@ export class SellersController implements OnModuleInit {
   @Public()
   @Get('public')
   async getPublicSellers() {
+    // Masque les comptes de TEST / DÉMO / PILOTE du site public (barre vendeurs).
+    // Ex. « PILOT-SELLER-01/02 », « F0.8I Test Seller », « Demo Huissier ».
+    // L'endpoint admin (GET /sellers) continue de tout afficher pour la gestion.
     const rows = await this.dataSource.query(
       `SELECT s.id, s.company_name, s.logo_url
        FROM mazadtn.sellers s
-       WHERE s.logo_url IS NOT NULL OR s.company_name IS NOT NULL
+       WHERE (s.logo_url IS NOT NULL OR s.company_name IS NOT NULL)
+         AND COALESCE(s.company_name, '') !~* '(test|demo|pilot|sample|huissier|f0\\.|lot-)'
        ORDER BY s.created_at DESC`,
     );
     return (rows || []).map((r: any) => ({

@@ -5,6 +5,7 @@ import { User } from './entities/user.entity';
 import * as bcrypt from 'bcrypt';
 import { SmsService } from '../sms/sms.service';
 import { CrmService } from '../crm/crm.service';
+import { normalizeLocale } from '../../common/email-i18n';
 
 @Injectable()
 export class UsersService {
@@ -170,6 +171,7 @@ export class UsersService {
       city?: string;
       country?: string;
       password?: string;
+      languageCode?: string | null;
     },
   ): Promise<User> {
     const user = await this.usersRepository.findOne({ where: { id } as any });
@@ -188,6 +190,11 @@ export class UsersService {
     if (data.postalCode !== undefined) (user as any).postalCode = data.postalCode?.trim() || null;
     if (data.city !== undefined) (user as any).city = data.city?.trim() || null;
     if (data.country !== undefined) (user as any).country = data.country?.trim() || null;
+    // PHASE 7 — préférence linguistique (fr/ar/en). Vide → null (aucune préférence).
+    if (data.languageCode !== undefined) {
+      const lc = (data.languageCode ?? '').toString().trim();
+      (user as any).languageCode = lc ? normalizeLocale(lc) : null;
+    }
 
     if (data.password) {
       user.passwordHash = await bcrypt.hash(data.password, 10);

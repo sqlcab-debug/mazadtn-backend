@@ -149,14 +149,17 @@ export const securityConfig = {
 // ===========================================================================
 
 /**
- * Production environment detection.
- * Accepts both 'production' and 'prod' (the ECS task definitions and
- * app.module.ts both treat 'prod' as production — this closes the gap where
- * NODE_ENV='prod' previously skipped JWT validation).
+ * Production-GRADE security posture detection.
+ * Accepts 'production'/'prod' AND 'preprod' (managed non-prod). All security
+ * fail-fast/hardening logic is gated by this function, so PREPROD inherits the
+ * EXACT same security posture as PROD (JWT mandatory, MFA key required, IP mode
+ * enforced, crypto-signature enforced) — never weaker (cf. Phase 5C §23, ADR-035).
+ * PROD behaviour is unchanged; only 'preprod' is added (fail-CLOSED, stricter).
+ * Genuine local development ('development'/'test'/'dev'/'local') stays relaxed.
  */
 export function isProduction(): boolean {
   const env = (process.env.NODE_ENV || 'development').toLowerCase();
-  return env === 'production' || env === 'prod';
+  return env === 'production' || env === 'prod' || env === 'preprod';
 }
 
 /** Parse a comma-separated env list into a normalized lowercase array. */
@@ -223,6 +226,27 @@ export function validateDatabaseConfig(): void {
 // --- P0-4 — MFA bypass policy ---------------------------------------------
 export function isMfaDemoBypassEnabled(): boolean {
   return process.env.MFA_BYPASS_DEMO_ACCOUNTS === 'true';
+}
+
+/**
+ * Politique d'enforcement MFA pour les rôles HUISSIER (bailiff / auctioneer /
+ * huissier). Contrôlée par le flag dédié `MFA_ENFORCE_BAILIFFS`.
+ *
+ * - `true`  → les rôles reconnus par isBailiffRole() sont soumis au guard MFA
+ *             (politique normale : 428 si MFA non activée).
+ * - `false` (DÉFAUT sûr) → la MFA n'est PAS obligatoire pour les huissiers.
+ *
+ * IMPORTANT : ce flag N'AFFECTE JAMAIS les administrateurs (admin/super_admin),
+ * qui restent toujours soumis à la MFA. Parsing strict : seule la valeur
+ * exacte 'true' (après trim/lowercase) active l'enforcement ; toute autre
+ * valeur (vide, '1', 'yes', 'TRUE'→ok car lowercase, undefined) reste OFF.
+ */
+export function isBailiffMfaEnforcementEnabled(): boolean {
+  return (
+    String(process.env.MFA_ENFORCE_BAILIFFS ?? 'false')
+      .trim()
+      .toLowerCase() === 'true'
+  );
 }
 
 export function isMfaSuperAdminBypassEnabled(): boolean {

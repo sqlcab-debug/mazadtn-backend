@@ -1,0 +1,299 @@
+{
+  "containerDefinitions": [
+    {
+      "name": "backend",
+      "image": "814383264208.dkr.ecr.eu-west-3.amazonaws.com/mazadtn/prod/backend@sha256:4be1bc717dc54e734c00c85acc673da28142772c0bcce0c6fb223b50c156e257",
+      "cpu": 0,
+      "portMappings": [
+        {
+          "containerPort": 3000,
+          "hostPort": 3000,
+          "protocol": "tcp"
+        }
+      ],
+      "essential": true,
+      "environment": [
+        {
+          "name": "BAILIFF_BILLING_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "GROWTH_WORKERS_ENABLED",
+          "value": "false"
+        },
+        {
+          "name": "COMMISSION_ENGINE_V2_SHADOW_MODE",
+          "value": "true"
+        },
+        {
+          "name": "TZ",
+          "value": "Africa/Tunis"
+        },
+        {
+          "name": "PAYMENT_DEFAULT_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "CAUTION_FORFEIT_ON_DEFAULT_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "S3_UPLOADS_BUCKET",
+          "value": "mazadtn-prod-uploads"
+        },
+        {
+          "name": "ALLOWED_ORIGINS",
+          "value": "https://www.mazadtn.com,https://admin.mazadtn.com,https://mazadtn.com,https://api.mazadtn.com,https://supervisor.mazadtn.com"
+        },
+        {
+          "name": "BAILIFF_SALES_LOTS_VALIDATION_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "BAILIFF_SUPERVISOR_LINK_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "ACCOUNTING_STRICT_MODE",
+          "value": "false"
+        },
+        {
+          "name": "S3_ASSETS_BUCKET",
+          "value": "mazadtn-prod-assets"
+        },
+        {
+          "name": "BANKING_WINNER_EMAIL_ENABLED",
+          "value": "false"
+        },
+        {
+          "name": "PUPPETEER_EXECUTABLE_PATH",
+          "value": "/usr/bin/chromium-browser"
+        },
+        {
+          "name": "LEAD_IMPORT_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "COMMISSION_RULE_CACHE_ENABLED",
+          "value": "false"
+        },
+        {
+          "name": "AWS_REGION",
+          "value": "eu-west-3"
+        },
+        {
+          "name": "LEGAL_SIGNING_PUBLIC_KEY_PEM",
+          "value": "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEAO95MJ+qU1lXKOgZrjrURTj5F9qjHpCYaUlm1WavxRbY=\n-----END PUBLIC KEY-----"
+        },
+        {
+          "name": "PORT",
+          "value": "3000"
+        },
+        {
+          "name": "MFA_DEMO_BYPASS_EMAILS",
+          "value": "demo@mazadtn.com"
+        },
+        {
+          "name": "LEGAL_DOCUMENTS_SHADOW_MODE",
+          "value": "false"
+        },
+        {
+          "name": "TURNSTILE_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "WORKFLOW_AUDIT_CASE_MANAGEMENT_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "MFA_ENFORCE_BAILIFFS",
+          "value": "false"
+        },
+        {
+          "name": "LEGAL_DOCUMENTS_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "MFA_LOGIN_ENFORCEMENT",
+          "value": "false"
+        },
+        {
+          "name": "MFA_BYPASS_DEMO_ACCOUNTS",
+          "value": "false"
+        },
+        {
+          "name": "BANKING_CONFIG_CENTER_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "NODE_ENV",
+          "value": "prod"
+        },
+        {
+          "name": "LEGAL_DOCUMENTS_PDF_ENGINE",
+          "value": "puppeteer"
+        },
+        {
+          "name": "INVOICE_AVIS_NUMBERING_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "BAILIFF_BILLING_DEFAULT_VAT_PERCENT",
+          "value": "19"
+        },
+        {
+          "name": "CRM_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "PAYMENT_AUTO_RELANCE_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "TURNSTILE_FAIL_OPEN",
+          "value": "true"
+        },
+        {
+          "name": "COMMISSION_ENGINE_V2_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "PAYMENT_OVERDUE_CRON_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "ACCOUNTING_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "BANKING_WINNER_BILINGUAL_TEMPLATE_ENABLED",
+          "value": "false"
+        },
+        {
+          "name": "GROWTH_REDIS_URL",
+          "value": "redis://mazadtn-prod-redis.nrvegv.0001.euw3.cache.amazonaws.com:6379"
+        },
+        {
+          "name": "BAILIFF_BILLING_SHADOW_MODE",
+          "value": "false"
+        },
+        {
+          "name": "TURNSTILE_REGISTER_ENABLED",
+          "value": "false"
+        },
+        {
+          "name": "LEGAL_DOCUMENTS_S3_BUCKET",
+          "value": "mazadtn-legal-documents-prod"
+        },
+        {
+          "name": "LEGAL_DOCUMENTS_PUBLIC_VERIFY_BASE_URL",
+          "value": "https://api.mazadtn.com/api/legal-documents/verify"
+        },
+        {
+          "name": "TURNSTILE_FORGOT_PASSWORD_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "BUYER_SUSPEND_ON_DEFAULT_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "LEGAL_DOCUMENTS_BILINGUAL_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "FINANCIAL_SETTLEMENT_ENGINE_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "COMMISSION_FREEZE_ENFORCED",
+          "value": "true"
+        },
+        {
+          "name": "FRONTEND_URL",
+          "value": "https://www.mazadtn.com"
+        },
+        {
+          "name": "LEGAL_SIGNING_PRIVATE_KEY_PEM",
+          "value": "***REDACTED***"
+        },
+        {
+          "name": "WORKFLOW_AUDIT_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "PICKUP_CODE_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "GROWTH_OUTBOX_RELAY_ENABLED",
+          "value": "true"
+        },
+        {
+          "name": "EMAIL_SEND_ENABLED",
+          "value": "true"
+        }
+      ],
+      "mountPoints": [],
+      "volumesFrom": [],
+      "secrets": [
+        {
+          "name": "DB_HOST",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_HOST::"
+        },
+        {
+          "name": "DB_PORT",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_PORT::"
+        },
+        {
+          "name": "DB_NAME",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_NAME::"
+        },
+        {
+          "name": "DB_USER",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_USER::"
+        },
+        {
+          "name": "DB_PASSWORD",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/database-V6ABA4:DB_PASSWORD::"
+        },
+        {
+          "name": "JWT_SECRET",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/app-DMqTkU:JWT_SECRET::"
+        },
+        {
+          "name": "GOOGLE_CLIENT_ID",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/app-DMqTkU:GOOGLE_CLIENT_ID::"
+        },
+        {
+          "name": "TURNSTILE_SECRET_KEY",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/app-DMqTkU:TURNSTILE_SECRET_KEY::"
+        },
+        {
+          "name": "BREVO_API_KEY",
+          "valueFrom": "arn:aws:secretsmanager:eu-west-3:814383264208:secret:mazadtn/prod/brevo-gUyCWL:apiKey::"
+        }
+      ],
+      "logConfiguration": {
+        "logDriver": "awslogs",
+        "options": {
+          "awslogs-group": "/ecs/mazadtn-prod-backend",
+          "awslogs-region": "eu-west-3",
+          "awslogs-stream-prefix": "ecs"
+        }
+      },
+      "systemControls": []
+    }
+  ],
+  "family": "mazadtn-prod-backend",
+  "taskRoleArn": "arn:aws:iam::814383264208:role/mazadtn-prod-ecs-task-role",
+  "executionRoleArn": "arn:aws:iam::814383264208:role/mazadtn-prod-ecs-task-execution-role",
+  "networkMode": "awsvpc",
+  "volumes": [],
+  "placementConstraints": [],
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "cpu": "512",
+  "memory": "1024"
+}

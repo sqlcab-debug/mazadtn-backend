@@ -6,6 +6,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { DataSource } from 'typeorm';
+import * as bcrypt from 'bcrypt';
 import { isLotMutationLocked, isSaleContentFrozen } from '../../common/sale-lock';
 import {
   FinancialSettlementService,
@@ -771,6 +772,21 @@ export class SellerSpaceService {
       );
     const paidAdjudication = sumAdj(isPaid);
     const pendingAdjudication = sumAdj(isPending);
+
+    // Net vendeur (à recevoir) = adjugé − commissions − TVA − huissier, source unique
+    // financial_settlements LOCKED (aucun recalcul). Alimente la tuile « Net à recevoir »
+    // du dashboard, cohérent avec « Relevés & commissions ». Best-effort (0 si vide).
+    const netRows = await this.dataSource
+      .query(
+        `SELECT COALESCE(SUM(fs.seller_net_amount), 0)::float AS net
+           FROM mazadtn.financial_settlements fs
+           JOIN mazadtn.lots l ON l.id = fs.lot_id
+          WHERE l.seller_id = $1 AND fs.status = 'LOCKED'`,
+        [sellerId],
+      )
+      .catch(() => []);
+    const sellerNetTotal = round3(num(netRows?.[0]?.net));
+
     return {
       payments: rows,
       totals: {
@@ -785,6 +801,8 @@ export class SellerSpaceService {
         commissionsTotal: round3(
           rows.reduce((a: number, r: any) => a + num(r.commission_amount), 0),
         ),
+        // Net à recevoir (net vendeur total, issu des règlements financiers).
+        sellerNetTotal,
       },
     };
   }
@@ -1296,4 +1314,78 @@ private async resolveRealSaleIdFlexible(inputId: string): Promise<string> {
 
   return newId;
 }
+
+  // ══ ESPACE VENDEUR — Modèles de lot ════════════════════════════════════════
+  async getLotTemplates(userId: string) {
+    const sellerId = await this.resolveSellerIdByUserId(userId);
+    const rows = await this.dataSource.query(
+      `SELECT id, name, payload, created_at, updated_at
+         FROM mazadtn.seller_lot_templates WHERE seller_id = $1 ORDER BY updated_at DESC`,
+      [sellerId],
+    );
+    return rows || [];
+  }
+
+  async createLotTemplate(userId: string, dto: { name?: string; payload?: any }) {
+    const sellerId = await this.resolveSellerIdByUserId(userId);
+    const name = this.normalizeText(dto?.name);
+    if (!name) throw new BadRequestException('Nom du modèle requis.');
+    const payload = dto?.payload && typeof dto.payload === 'object' ? dto.payload : {};
+    const rows = await this.dataSource.query(
+      `INSERT INTO mazadtn.seller_lot_templates (seller_id, name, payload)
+       VALUES ($1, $2, $3::jsonb) RETURNING id, name, payload, created_at, updated_at`,
+      [sellerId, name, JSON.stringify(payload)],
+    );
+    return rows?.[0];
+  }
+
+  async deleteLotTemplate(userId: string, id: string) {
+    const sellerId = await this.resolveSellerIdByUserId(userId);
+    const res = await this.dataSource.query(
+      `DELETE FROM mazadtn.seller_lot_templates WHERE id = $1 AND seller_id = $2 RETURNING id`,
+      [id, sellerId],
+    );
+    if (!res?.length) throw new NotFoundException('Modèle introuvable.');
+    return { success: true };
+  }
+
+  // ══ ESPACE VENDEUR — Sécurité / compte ═════════════════════════════════════
+  async getAccountInfo(userId: string) {
+    const rows = await this.dataSource.query(
+      `SELECT email, role, status, last_login_at, is_email_verified
+         FROM mazadtn.users WHERE id = $1 LIMIT 1`,
+      [userId],
+    );
+    const u = rows?.[0];
+    if (!u) throw new NotFoundException('Compte introuvable.');
+    return {
+      email: u.email,
+      role: u.role,
+      status: u.status,
+      lastLoginAt: u.last_login_at,
+      emailVerified: !!u.is_email_verified,
+    };
+  }
+
+  async changePassword(userId: string, currentPassword: string, newPassword: string) {
+    const cur = String(currentPassword || '');
+    const next = String(newPassword || '');
+    if (next.length < 8) {
+      throw new BadRequestException('Le nouveau mot de passe doit contenir au moins 8 caractères.');
+    }
+    const rows = await this.dataSource.query(
+      `SELECT password_hash FROM mazadtn.users WHERE id = $1 LIMIT 1`,
+      [userId],
+    );
+    const hash = rows?.[0]?.password_hash;
+    if (!hash) throw new NotFoundException('Compte introuvable.');
+    const ok = await bcrypt.compare(cur, hash);
+    if (!ok) throw new BadRequestException('Mot de passe actuel incorrect.');
+    const newHash = await bcrypt.hash(next, 12);
+    await this.dataSource.query(
+      `UPDATE mazadtn.users SET password_hash = $2 WHERE id = $1`,
+      [userId, newHash],
+    );
+    return { success: true };
+  }
 }

@@ -2,9 +2,42 @@ import { Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { AppSetting } from '../settings/entities/app-setting.entity';
+import { User } from '../users/entities/user.entity';
 import * as nodemailer from 'nodemailer';
 import { Payment } from '../payments/entities/payment.entity';
-import { buildBuyerAvisHtml, buildAvisQrDataUri } from '../../common/buyer-avis.template';
+import { buildBuyerAvisHtml, buildAvisQrDataUri, MAZADTN_LEGAL } from '../../common/buyer-avis.template';
+import {
+  EmailLocale,
+  normalizeLocale,
+  localizedFooterHtml,
+  localizedFooterText,
+  fmtDate,
+  fmtAmount,
+  emailTemplates,
+} from '../../common/email-i18n';
+
+/**
+ * Pied de page contact ajouté à TOUS les e-mails transactionnels (une seule fois,
+ * au point central `send()`). Source unique du numéro/e-mail : MAZADTN_LEGAL.
+ * Le marqueur `mzd-email-footer` évite tout doublon.
+ */
+const EMAIL_FOOTER_HTML =
+  `<div id="mzd-email-footer" style="margin-top:24px;padding-top:12px;border-top:1px solid #e2e8f0;` +
+  `font-family:Arial,sans-serif;font-size:12px;line-height:1.6;color:#94a3b8;text-align:center;">` +
+  `<strong style="color:#64748b;">MazadTN</strong> — ${MAZADTN_LEGAL.raison} · ${MAZADTN_LEGAL.siege}<br>` +
+  `Tél. <a href="tel:+21626999992" style="color:#64748b;text-decoration:none;">${MAZADTN_LEGAL.tel}</a> · ` +
+  `<a href="mailto:${MAZADTN_LEGAL.email}" style="color:#64748b;text-decoration:none;">${MAZADTN_LEGAL.email}</a> · ` +
+  `<a href="https://${MAZADTN_LEGAL.web}" style="color:#64748b;text-decoration:none;">${MAZADTN_LEGAL.web}</a>` +
+  `</div>`;
+const EMAIL_FOOTER_TEXT =
+  `\n\n—\nMazadTN — ${MAZADTN_LEGAL.raison} · ${MAZADTN_LEGAL.siege}\n` +
+  `Tél. ${MAZADTN_LEGAL.tel} · ${MAZADTN_LEGAL.email} · ${MAZADTN_LEGAL.web}`;
+
+export interface SendMailAttachment {
+  filename: string;
+  content: Buffer;
+  contentType?: string;
+}
 
 export interface SendMailOptions {
   to: string | string[];
@@ -12,6 +45,10 @@ export interface SendMailOptions {
   html: string;
   text?: string;
   fromAccount?: 'alerts' | 'noreply'; // defaults to main account
+  attachments?: SendMailAttachment[]; // pièces jointes (ex. facture PDF)
+  // PHASE 7 — langue de la communication (pied de page localisé). Défaut 'fr'
+  // → pied de page identique à l'existant (non-régression).
+  lang?: EmailLocale;
 }
 
 @Injectable()
@@ -21,7 +58,32 @@ export class EmailService {
   constructor(
     @InjectRepository(AppSetting)
     private readonly settingsRepo: Repository<AppSetting>,
+    @InjectRepository(User)
+    private readonly usersRepo: Repository<User>,
   ) {}
+
+  /**
+   * PHASE 7 — Résout la langue persistée du destinataire à partir de son e-mail
+   * (`users.language_code`). LECTURE SEULE, best-effort : toute erreur ou absence
+   * → `null` (→ repli `fr`). N'altère jamais l'envoi. Indépendant de toute
+   * session navigateur et de la langue de l'administrateur déclencheur.
+   */
+  private async resolveLangByEmail(
+    to?: string | string[] | null,
+  ): Promise<string | null> {
+    try {
+      const email = (Array.isArray(to) ? to[0] : to || '').trim();
+      if (!email) return null;
+      const user = await this.usersRepo
+        .createQueryBuilder('u')
+        .select('u.languageCode', 'languageCode')
+        .where('LOWER(u.email) = LOWER(:email)', { email })
+        .getRawOne<{ languageCode: string | null }>();
+      return user?.languageCode ?? null;
+    } catch {
+      return null;
+    }
+  }
 
   private async getConfig(): Promise<Record<string, string>> {
     const rows = await this.settingsRepo.find();
@@ -157,15 +219,55 @@ export class EmailService {
         return { success: false, error: 'Email désactivé ou SMTP non configuré' };
       }
 
+      // ── Copie de supervision ──────────────────────────────────────────────
+      // Tout e-mail adressé à contact@mazadtn.com est AUSSI envoyé (en CC) au
+      // propriétaire. Raison : mazadtn.com est « send-only » (pas de MX) → sans
+      // cette copie, les mails vers contact@ ne seraient reçus dans aucune boîte.
+      // Adresses paramétrables par env (défauts ci-dessous).
+      const watchAddr = (process.env.CONTACT_WATCH_ADDRESS || 'contact@mazadtn.com').toLowerCase();
+      const copyAddr = process.env.CONTACT_COPY_TO || 'sqlcab@gmail.com';
+      const toList = Array.isArray(opts.to) ? opts.to : [opts.to];
+      const targetsContact = toList.some((a) =>
+        String(a || '').toLowerCase().includes(watchAddr),
+      );
+      const alreadyIncluded = toList.some((a) =>
+        String(a || '').toLowerCase().includes(copyAddr.toLowerCase()),
+      );
+      const ccCopy = targetsContact && !alreadyIncluded ? copyAddr : undefined;
+
+      // Pied de page contact MazadTN — ajouté une seule fois (anti-doublon via marqueur).
+      // PHASE 7 : pied de page localisé si lang ∈ {ar,en}. FR = identique à l'existant.
+      const loc: EmailLocale = opts.lang && opts.lang !== 'fr' ? opts.lang : 'fr';
+      const footerHtml = loc === 'fr' ? EMAIL_FOOTER_HTML : localizedFooterHtml(loc);
+      const footerText = loc === 'fr' ? EMAIL_FOOTER_TEXT : localizedFooterText(loc);
+      const finalHtml =
+        opts.html && !opts.html.includes('mzd-email-footer')
+          ? opts.html + footerHtml
+          : opts.html;
+      const finalText =
+        opts.text && !opts.text.includes(MAZADTN_LEGAL.tel)
+          ? opts.text + footerText
+          : opts.text;
+
       await transporter.sendMail({
         from: `"${fromName}" <${fromAddress}>`,
         to: Array.isArray(opts.to) ? opts.to.join(', ') : opts.to,
+        ...(ccCopy ? { cc: ccCopy } : {}),
         subject: opts.subject,
-        html: opts.html,
-        text: opts.text,
+        html: finalHtml,
+        text: finalText,
+        ...(opts.attachments && opts.attachments.length
+          ? {
+              attachments: opts.attachments.map((a) => ({
+                filename: a.filename,
+                content: a.content,
+                contentType: a.contentType || 'application/pdf',
+              })),
+            }
+          : {}),
       });
 
-      this.logger.log(`Email sent [${opts.fromAccount || 'MAIN'}] to ${opts.to}: ${opts.subject}`);
+      this.logger.log(`Email sent [${opts.fromAccount || 'MAIN'}] to ${opts.to}${ccCopy ? ` (cc ${ccCopy})` : ''}: ${opts.subject}`);
       return { success: true };
     } catch (err: any) {
       this.logger.error(`Email send failed: ${err.message}`);
@@ -217,13 +319,18 @@ export class EmailService {
       iban?: string | null;
       bankBranch?: string | null;
     } | null,
+    buyerCompany?: {
+      name: string;
+      taxId?: string | null;
+      address?: string | null;
+    } | null,
   ): Promise<{ success: boolean; error?: string }> {
     const isPaid    = payment.status === 'paid';
     const invoiceNo = payment.invoiceNumber || `AP-${payment.id.slice(0, 8).toUpperCase()}`;
 
     // Bordereau acheteur PROFORMA (modèle courtier) — template PARTAGÉ avec le PDF téléchargeable.
     const qrDataUri = await buildAvisQrDataUri(payment);
-    const html = buildBuyerAvisHtml(payment, banking, { qrDataUri });
+    const html = buildBuyerAvisHtml(payment, banking, { qrDataUri, buyerCompany });
 
     const subject = isPaid
       ? `Bordereau acheteur acquitté ${invoiceNo} — ${payment.lotTitle || 'Lot'} | MazadTN`
@@ -239,10 +346,17 @@ export class EmailService {
     lotId: string;
     currentPrice: number;
     outbidBy: string;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (cfg['email.notify_outbid'] !== 'true') {
       return { success: false, error: 'Notification surenchère désactivée' };
+    }
+
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.buyerEmail)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.outbidEmail(loc, opts);
+      return this.send({ to: opts.buyerEmail, subject: r.subject, html: r.html, lang: loc });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
@@ -297,10 +411,17 @@ export class EmailService {
     amount: number;
     isFirstBid: boolean;
     reserveNotMet?: boolean; // true = en tête mais SOUS le prix de réserve
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (cfg['email.notify_bids'] === 'false') {
       return { success: false, error: 'Notification enchères désactivée' };
+    }
+
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.buyerEmail)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.highestBidderEmail(loc, opts);
+      return this.send({ to: opts.buyerEmail, subject: r.subject, html: r.html, lang: loc });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
@@ -360,10 +481,17 @@ export class EmailService {
     lotTitle: string;
     lotId: string;
     price: number;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (cfg['email.notify_alerts'] !== 'true') {
       return { success: false, error: 'Notification alertes désactivée' };
+    }
+
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.buyerEmail)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.alertEmail(loc, opts);
+      return this.send({ to: opts.buyerEmail, subject: r.subject, html: r.html, lang: loc, fromAccount: 'alerts' });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
@@ -408,7 +536,14 @@ export class EmailService {
     email: string;
     name: string;
     code: string;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.email)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.accountValidationEmail(loc, opts);
+      return this.send({ to: opts.email, subject: r.subject, html: r.html, lang: loc, fromAccount: 'noreply' });
+    }
+
     const html = `<!DOCTYPE html>
 <html lang="fr">
 <head><meta charset="UTF-8"></head>
@@ -462,7 +597,14 @@ export class EmailService {
     email: string;
     name: string;
     token: string;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.email)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.passwordResetEmail(loc, opts);
+      return this.send({ to: opts.email, subject: r.subject, html: r.html, lang: loc, fromAccount: 'noreply' });
+    }
+
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
     const link = `${frontendUrl}/reset-password?token=${opts.token}`;
 
@@ -519,7 +661,14 @@ export class EmailService {
     email: string;
     name: string;
     token: string;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.email)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.leadActivationEmail(loc, opts);
+      return this.send({ to: opts.email, subject: r.subject, html: r.html, lang: loc, fromAccount: 'noreply' });
+    }
+
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
     const link = `${frontendUrl}/reset-password?token=${opts.token}`;
 
@@ -582,6 +731,7 @@ export class EmailService {
     banking?: import('../banking-configuration/banking-email-payload.builder').BankingEmailData;
     // Template bilingue (arabe RTL d'abord, puis français) — activé par le worker si le flag l'exige.
     bilingual?: boolean;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (cfg['email.notify_lot_won'] === 'false') {
@@ -599,6 +749,29 @@ export class EmailService {
         html: b.winnerEmailBilingualHtml(data),
         text: b.winnerEmailBilingualText(data),
       });
+    }
+
+    const locWon = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.winnerEmail)));
+    if (locWon !== 'fr') {
+      const deadlineStr = fmtDate(opts.paymentDeadline ?? null, locWon);
+      const bankingBlockHtml = opts.banking
+        ? require('../banking-configuration/banking-email-payload.builder').bankingBlockHtml(opts.banking)
+        : '';
+      const r = emailTemplates.lotWonEmail(locWon, {
+        winnerEmail: opts.winnerEmail,
+        winnerName: opts.winnerName,
+        lotTitle: opts.lotTitle,
+        lotId: opts.lotId,
+        amount: opts.amount,
+        deadlineStr,
+        bankingBlockHtml,
+      });
+      const text = opts.banking
+        ? require('../banking-configuration/banking-email-payload.builder').winnerEmailPlainText({
+            ...opts.banking, winnerName: opts.winnerName, lotTitle: opts.lotTitle, amount: opts.amount,
+          })
+        : undefined;
+      return this.send({ to: opts.winnerEmail, subject: r.subject, html: r.html, lang: locWon, text });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
@@ -663,9 +836,42 @@ export class EmailService {
     lotTitle: string;
     lotNumber?: string | null;
     code: string;
+    sellerName?: string | null;
+    sellerEmail?: string | null;
+    sellerPhone?: string | null;
+    sellerAddress?: string | null;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
+    const locPickup = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.email)));
+    if (locPickup !== 'fr') {
+      const r = emailTemplates.pickupCodeEmail(locPickup, opts);
+      return this.send({ to: opts.email, subject: r.subject, html: r.html, lang: locPickup });
+    }
+
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
     const ref = opts.lotNumber ? ` (Lot n°${opts.lotNumber})` : '';
+    const esc = (v?: string | null) =>
+      String(v ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    // Bloc « Coordonnées du vendeur » — pour convenir du retrait (après paiement).
+    const sEmail = esc(opts.sellerEmail);
+    const sPhone = esc(opts.sellerPhone);
+    const sAddr = esc(opts.sellerAddress);
+    const sName = esc(opts.sellerName);
+    const sellerBlock =
+      opts.sellerEmail || opts.sellerPhone || opts.sellerAddress
+        ? `<div style="background:#f0f9ff;border:1px solid #bae6fd;border-radius:10px;padding:14px 18px;margin-bottom:20px;">
+        <div style="font-size:12px;color:#075985;font-weight:700;text-transform:uppercase;margin-bottom:8px;">Coordonnées du vendeur</div>
+        ${sName ? `<div style="color:#0c4a6e;font-size:13px;margin-bottom:4px;"><strong>${sName}</strong></div>` : ''}
+        ${sEmail ? `<div style="color:#0c4a6e;font-size:13px;margin-bottom:3px;">✉️ <a href="mailto:${sEmail}" style="color:#0369a1;text-decoration:none;">${sEmail}</a></div>` : ''}
+        ${sPhone ? `<div style="color:#0c4a6e;font-size:13px;margin-bottom:3px;">📞 ${sPhone}</div>` : ''}
+        ${sAddr ? `<div style="color:#0c4a6e;font-size:13px;">📍 ${sAddr}</div>` : ''}
+        <div style="color:#64748b;font-size:11px;margin-top:8px;">Contactez le vendeur pour convenir du lieu et de l'horaire de retrait de votre lot.</div>
+      </div>`
+        : '';
     const html = `<!DOCTYPE html>
 <html lang="fr">
 <head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
@@ -687,6 +893,7 @@ export class EmailService {
           🔐 <strong>Présentez ce code au vendeur</strong> lors du retrait de votre lot. Le vendeur le vérifiera pour confirmer la remise. <strong>Ne le communiquez à personne d'autre.</strong>
         </div>
       </div>
+      ${sellerBlock}
       <a href="${frontendUrl}/mes-achats"
          style="display:block;text-align:center;background:linear-gradient(135deg,#0d4f7c,#1476b0);color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 24px;border-radius:10px;margin-bottom:20px;">
         Voir mes achats →
@@ -715,10 +922,17 @@ export class EmailService {
     lotId: string;
     amount: number;
     winnerName: string;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (cfg['email.notify_seller_sold'] === 'false') {
       return { success: false, error: 'Notification vendeur lot vendu désactivée' };
+    }
+
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.sellerEmail)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.sellerLotSoldEmail(loc, opts);
+      return this.send({ to: opts.sellerEmail, subject: r.subject, html: r.html, lang: loc });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
@@ -778,10 +992,17 @@ export class EmailService {
     lotTitle: string;
     lotId: string;
     amount: number;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (cfg['email.notify_reserve_not_met'] === 'false') {
       return { success: false, error: 'Notification réserve non atteinte désactivée' };
+    }
+
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.buyerEmail)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.reserveNotMetBuyerEmail(loc, opts);
+      return this.send({ to: opts.buyerEmail, subject: r.subject, html: r.html, lang: loc });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
@@ -808,7 +1029,7 @@ export class EmailService {
         <div style="font-weight:900;color:#475569;font-size:22px;">${priceStr} TND</div>
       </div>
       <p style="color:#475569;font-size:13px;margin:0 0 20px;">Vous n'avez <strong>aucun paiement</strong> à effectuer pour ce lot. Il pourra éventuellement être remis en vente ultérieurement.</p>
-      <a href="${frontendUrl}/lots"
+      <a href="${frontendUrl}/catalogue"
          style="display:block;text-align:center;background:#1d4ed8;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:14px 24px;border-radius:10px;margin-bottom:20px;">
         Voir les autres lots →
       </a>
@@ -838,10 +1059,28 @@ export class EmailService {
     lotId: string;
     amount: number;
     reservePrice?: number | null;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
     const cfg = await this.getConfig();
     if (cfg['email.notify_reserve_not_met'] === 'false') {
       return { success: false, error: 'Notification réserve non atteinte désactivée' };
+    }
+
+    const locRns = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.sellerEmail)));
+    if (locRns !== 'fr') {
+      const reserveStr =
+        opts.reservePrice != null && Number.isFinite(Number(opts.reservePrice))
+          ? fmtAmount(opts.reservePrice)
+          : null;
+      const r = emailTemplates.reserveNotMetSellerEmail(locRns, {
+        sellerEmail: opts.sellerEmail,
+        sellerName: opts.sellerName,
+        lotTitle: opts.lotTitle,
+        lotId: opts.lotId,
+        amount: opts.amount,
+        reserveStr,
+      });
+      return this.send({ to: opts.sellerEmail, subject: r.subject, html: r.html, lang: locRns });
     }
 
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
@@ -901,7 +1140,14 @@ export class EmailService {
     lotId: string;
     sellerName: string;
     paymentId: string;
+    lang?: string | null;
   }): Promise<{ success: boolean; error?: string }> {
+    const loc = normalizeLocale(opts.lang ?? (await this.resolveLangByEmail(opts.buyerEmail)));
+    if (loc !== 'fr') {
+      const r = emailTemplates.sellerReviewRequestEmail(loc, opts);
+      return this.send({ to: opts.buyerEmail, subject: r.subject, html: r.html, lang: loc });
+    }
+
     const frontendUrl = process.env.FRONTEND_URL || 'https://mazadtn.com';
     const reviewUrl = `${frontendUrl}/mes-achats?review=${opts.paymentId}`;
 

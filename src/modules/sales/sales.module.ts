@@ -3,16 +3,19 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { JwtModule } from '@nestjs/jwt';
 import { getJwtSecret } from '../../config/security.config';
 import { Sale } from './entities/sale.entity';
+import { Lot } from '../lots/entities/lot.entity';
 import { SalesController } from './sales.controller';
 import { SalesService } from './sales.service';
 import { VersioningModule } from '../versioning/versioning.module';
 import { PricingModule } from '../pricing/pricing.module';
 import { FinancialSettlementModule } from '../financial-settlement/financial-settlement.module';
 import { LegalDocumentsModule } from '../legal-documents/legal-documents.module';
+import { ContentTranslationModule } from '../content-translation/content-translation.module';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([Sale]),
+    TypeOrmModule.forFeature([Sale, Lot]),
+    ContentTranslationModule, // PHASE 8B-2 : traçabilité atomique des traductions
     // Détail de vente @Public : décodage best-effort du JWT porteur pour le
     // scoping superviseur (même secret que l'auth).
     JwtModule.register({ secret: getJwtSecret() }),

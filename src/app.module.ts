@@ -39,6 +39,7 @@ import { MarketingContentModule } from './modules/marketing-content/marketing-co
 import { CampaignManagerModule } from './modules/campaign-manager/campaign-manager.module';
 import { DecisionEngineModule } from './modules/decision-engine/decision-engine.module';
 import { MLReadinessModule } from './modules/ml-readiness/ml-readiness.module';
+import { TemporalCollectionModule } from './modules/temporal-collection/temporal-collection.module';
 import { SitemapModule } from './modules/sitemap/sitemap.module';
 import { PrerenderModule } from './modules/prerender/prerender.module';
 import { SmsModule } from './modules/sms/sms.module';
@@ -68,6 +69,8 @@ import { GrowthExperimentsModule } from './modules/growth-experiments/growth-exp
 import { GrowthPlacementsModule } from './modules/growth-placements/growth-placements.module'; // G2.1 — Placement Engine (shadow, gated OFF, aucun affichage réel)
 import { GrowthReadinessModule } from './modules/growth-readiness/growth-readiness.module'; // G2.3 — Production Readiness (validation, whitelist, pipeline, drill)
 import { WorkflowAuditModule } from './modules/workflow-audit/workflow-audit.module'; // Sprint V2 — Moteur d'audit Workflow READ-ONLY, gated WORKFLOW_AUDIT_ENABLED OFF
+import { CreatifyModule } from './modules/creatify/creatify.module'; // Connecteur Creatify (vidéos marketing IA, ARABIC_ONLY), gated CREATIFY_ENABLED OFF
+import { OpsMonitoringModule } from './modules/ops-monitoring/ops-monitoring.module'; // Gardien d'exploitation (capture 5xx → cockpit + ticket support), gated OPS_ERROR_WATCHER_ENABLED OFF
 import { FraudControlModule } from './modules/fraud-control/fraud-control.module'; // F1.2D — Contrôle Fraude (alerte+analyse, additif)
 import { SecurityEngineModule } from './modules/security-engine/security-engine.module'; // SPRINT 6 — guard global monitor-only (inerte tant que flags OFF)
 import { MigrationsService } from './database/migrations.service';
@@ -102,9 +105,14 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
         password: config.get<string>('DB_PASSWORD'),
         database: config.get<string>('DB_NAME'),
         autoLoadEntities: true,
-        // SECURITY: synchronize MUST be false in production to avoid accidental schema drift/data loss
-        synchronize: !['production', 'prod'].includes(config.get<string>('NODE_ENV', 'development')),
-        ssl: config.get<string>('NODE_ENV') === 'production'
+        // SECURITY: synchronize MUST be false in production AND in preprod (managed env) to
+        // avoid accidental schema drift/data loss. Only genuine local dev/test may synchronize.
+        // (PREPROD uses controlled DDL migrations, exactly like PROD — cf. ADR-035.)
+        synchronize: ['development', 'dev', 'test', 'local'].includes(
+          (config.get<string>('NODE_ENV', 'development') || '').toLowerCase(),
+        ),
+        // TLS for managed databases (PROD + PREPROD RDS). Local dev/test = no TLS.
+        ssl: ['production', 'prod', 'preprod'].includes((config.get<string>('NODE_ENV') || '').toLowerCase())
           ? { rejectUnauthorized: false }
           : false,
       }),
@@ -136,6 +144,7 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     CampaignManagerModule,
     DecisionEngineModule,
     MLReadinessModule,
+    TemporalCollectionModule,
     SitemapModule,
     PrerenderModule,
     SmsModule,
@@ -167,6 +176,8 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     GrowthPlacementsModule,  // Sprint G2.1 — Placement Engine (décide où/quoi/combien afficher via FeatureDecision + Reco Core) ADDITIF, gated growth.placements.enabled OFF, SHADOW, aucun affichage réel
     GrowthReadinessModule,   // Sprint G2.3 — Production Readiness (validation pipeline, whitelist testeurs internes, canary policy, rollback drill) ADDITIF, lecture seule
     WorkflowAuditModule,     // Sprint V2 — Moteur d'audit Workflow READ-ONLY (runs/findings) ADDITIF, gated WORKFLOW_AUDIT_ENABLED OFF, aucune mutation métier, aucun cron
+    CreatifyModule,          // Connecteur Creatify (vidéos marketing IA, ARABIC_ONLY) — ADDITIF, gated CREATIFY_ENABLED OFF, secrets backend, action admin explicite
+    OpsMonitoringModule,     // Gardien d'exploitation — capture 5xx (filtre APP_FILTER) → cockpit Exploitation + ticket support système. ADDITIF, gated OPS_ERROR_WATCHER_ENABLED OFF, table vide hors activation
   ],
   controllers: [AppController],
   providers: [

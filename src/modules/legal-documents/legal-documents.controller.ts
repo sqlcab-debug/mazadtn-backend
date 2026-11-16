@@ -24,6 +24,7 @@ import {
   Param,
   Query,
   Req,
+  Res,
   HttpCode,
   HttpStatus,
   ParseUUIDPipe,
@@ -35,6 +36,7 @@ import { Roles, UserRole } from '../security/decorators/roles.decorator';
 import { RolesGuard } from '../security/guards/roles.guard';
 import { LegalDocumentService } from './services/legal-document.service';
 import { QueryLegalDocumentDto } from './dto/query-legal-document.dto';
+import { renderVerificationPage } from './legal-verification-page';
 
 @Controller('legal-documents')
 @UseGuards(JwtAuthGuard, RolesGuard)
@@ -64,14 +66,39 @@ export class LegalDocumentsController {
    * Permet à toute personne (tribunal, huissier tiers, citoyen) de vérifier
    * l'authenticité d'un PV en scannant le QR code imprimé.
    *
+   * Retourne une PAGE HTML de vérification officielle bilingue FR/AR (statut,
+   * détails, intégrité cryptographique, aperçu/téléchargement du PDF). Ce rendu
+   * était historiquement injecté par le patch runtime ECS ; il est désormais
+   * porté dans la source (image auto-suffisante — voir legal-verification-page.ts).
+   *
    * NOTE : déclaré AVANT les routes avec ParseUUIDPipe pour éviter qu'Express
    * n'essaie de parser "verify" comme un UUID.
    */
   @Get('verify/:token')
   @Public()
   @HttpCode(HttpStatus.OK)
-  async verifyByToken(@Param('token') token: string) {
-    return this.legalDocumentService.verifyByToken(token);
+  async verifyByToken(@Param('token') token: string, @Res() res: any) {
+    const data = await this.legalDocumentService.verifyByToken(token);
+    let pdfUrl: string | null = null;
+    if (data.valid && data.document?.id) {
+      try {
+        const dl = await this.legalDocumentService.getDownloadUrl(
+          data.document.id,
+        );
+        pdfUrl = dl?.url || null;
+      } catch {
+        /* PDF indisponible → page rendue sans aperçu */
+      }
+    }
+    const html = renderVerificationPage(data, pdfUrl);
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    // CSP restrictive : aucun script exécuté, styles inline autorisés,
+    // images/polices depuis self+data+https, iframe/object pour l'aperçu PDF S3.
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'none'; style-src 'unsafe-inline'; img-src 'self' data: https:; frame-src *; object-src *; font-src 'self' data: https:; connect-src 'none';",
+    );
+    return res.send(html);
   }
 
   /**

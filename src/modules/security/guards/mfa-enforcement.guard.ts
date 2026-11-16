@@ -26,11 +26,15 @@ import {
 import { MfaService } from '../services/mfa.service';
 import {
   evaluateMfaBypass,
+  isBailiffMfaEnforcementEnabled,
   isMfaDemoBypassEnabled,
   isMfaSuperAdminBypassEnabled,
   isProduction,
 } from '../../../config/security.config';
-import { BAILIFF_ROLE_ALIASES } from '../../../common/auth/role-aliases';
+import {
+  BAILIFF_ROLE_ALIASES,
+  isBailiffRole,
+} from '../../../common/auth/role-aliases';
 
 const ROLES_REQUIRING_MFA = new Set<string>([
   // P0-16 : alias huissier centralisés (bailiff/huissier/auctioneer)
@@ -57,6 +61,15 @@ export class MfaEnforcementGuard implements CanActivate {
 
     const role = String(user.role || '').toLowerCase();
     if (!ROLES_REQUIRING_MFA.has(role)) return true;
+
+    // Politique MFA huissier (décision produit 2026-08-03) : les rôles
+    // bailiff/auctioneer/huissier ne sont soumis à l'obligation MFA QUE si le
+    // flag dédié MFA_ENFORCE_BAILIFFS=true. Par défaut OFF → l'espace huissier
+    // conserve son authentification habituelle (activation MFA reportée).
+    // N'AFFECTE PAS les administrateurs (admin/super_admin), toujours enforced.
+    if (isBailiffRole(role) && !isBailiffMfaEnforcementEnabled()) {
+      return true;
+    }
 
     // P0-4 — Centralized MFA-bypass policy.
     // In production, a bypass is honored ONLY for an email present in the
