@@ -79,9 +79,13 @@ export class SellerSettlementController {
   @Get(':saleId/preview')
   async preview(@Param('saleId') saleId: string, @Req() req: any) {
     const sellerId = req.user?.sub ?? null;
+    // F-AUTHZ-SETTLE (audit sécurité 2026-11-16) : on transmet identité + rôle pour
+    // scoper l'aperçu aux lots du vendeur appelant (anti-IDOR inter-vendeurs).
     // generatedAt déterministe pour l'aperçu : ancré sur l'instant de la requête.
     const built = await this.service.buildForSale(saleId, {
       sellerId,
+      userId: sellerId,
+      role: req.user?.role ?? null,
       generatedAt: new Date().toISOString(),
     });
     if (!built) {

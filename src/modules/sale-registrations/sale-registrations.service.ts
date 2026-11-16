@@ -196,6 +196,20 @@ export class SaleRegistrationsService {
       );
     }
 
+    // F-PAY-1 (audit sécurité 2026-11-16) : tant que l'encaissement réel (PSP)
+    // n'est pas actif (`ONLINE_PAYMENT_ENABLED` OFF), on INTERDIT l'auto-approbation
+    // de la caution sur simple déclaration de l'acheteur — sinon il déverrouille
+    // l'enchère (BidsService exige status='approved') SANS déposer la garantie.
+    // La caution est validée par l'admin (approveRegistration) après réception du
+    // virement. Aligné sur payments.processPayment (même garde).
+    if (String(process.env.ONLINE_PAYMENT_ENABLED || '').toLowerCase() !== 'true') {
+      throw new BadRequestException({
+        error: 'ONLINE_CAUTION_DISABLED',
+        message:
+          "Le paiement en ligne de la caution n'est pas disponible pour le moment. Réglez la caution par VIREMENT BANCAIRE (RIB indiqué lors de l'inscription) ; votre inscription sera validée par notre équipe dès réception du virement.",
+      });
+    }
+
     const updated = await this.dataSource.query(
       `UPDATE mazadtn.sale_registrations
        SET
@@ -279,8 +293,30 @@ export class SaleRegistrationsService {
   // Admin
   // ─────────────────────────────────────────────────────────────────────────
 
-  /** Liste toutes les inscriptions pour une vente (admin/vendeur). */
-  async getRegistrationsForSale(saleId: string) {
+  /** Liste toutes les inscriptions pour une vente (admin/vendeur propriétaire). */
+  async getRegistrationsForSale(
+    saleId: string,
+    actor?: { userId?: string | null; role?: string | null },
+  ) {
+    // F-AUTHZ-REG (audit sécurité 2026-11-16) : scoping propriétaire OBLIGATOIRE.
+    // Sans ce contrôle, tout compte vendeur (auto-inscriptible) énumérait la PII
+    // (e-mails, user_id, statut caution) de TOUS les acheteurs de N'IMPORTE QUELLE
+    // vente via un saleId arbitraire. Un vendeur ne voit que les ventes qu'il a
+    // créées ; admin/super_admin gardent l'accès global.
+    const role = String(actor?.role || '').toLowerCase();
+    const isPrivileged = role === 'admin' || role === 'super_admin';
+    if (!isPrivileged) {
+      const owns = await this.dataSource.query(
+        `SELECT 1 FROM mazadtn.sales WHERE id = $1 AND created_by = $2 LIMIT 1`,
+        [saleId, actor?.userId ?? null],
+      );
+      if (!owns?.length) {
+        throw new ForbiddenException(
+          "Accès refusé : cette vente ne vous appartient pas.",
+        );
+      }
+    }
+
     const rows = await this.dataSource.query(
       `SELECT * FROM mazadtn.sale_registrations
        WHERE sale_id = $1

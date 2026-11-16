@@ -93,8 +93,12 @@ export class SaleRegistrationsController {
   @Get(':saleId/registrations')
   @UseGuards(RolesGuard)
   @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.SUPER_ADMIN)
-  async getRegistrations(@Param('saleId') saleId: string) {
-    return this.service.getRegistrationsForSale(saleId);
+  async getRegistrations(@Param('saleId') saleId: string, @Req() req: any) {
+    // F-AUTHZ-REG : on transmet l'identité de l'appelant pour le scoping propriétaire.
+    return this.service.getRegistrationsForSale(saleId, {
+      userId: req.user?.sub ?? req.user?.id ?? null,
+      role: req.user?.role ?? null,
+    });
   }
 
   /**

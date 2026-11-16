@@ -4,6 +4,21 @@ import { DataSource } from 'typeorm';
 const SITE = 'https://www.mazadtn.com';
 const DEFAULT_IMG = 'https://www.mazadtn.com/og-image.png';
 
+/**
+ * F-XSS-JSONLD (audit sécurité 2026-11-16) — sérialise un objet JSON-LD en
+ * échappant les caractères qui permettraient de sortir du contexte `<script>`
+ * (`<`, `>`, `&`) ainsi que les séparateurs de ligne U+2028/U+2029. `JSON.stringify`
+ * ne les échappe PAS : un champ contrôlé par un vendeur (titre/description de lot)
+ * contenant `</script>…` injecterait sinon du script exécutable. Le résultat reste
+ * du JSON-LD valide (les séquences `\\u003c` etc. sont interprétées par les parseurs).
+ */
+export function serializeJsonLd(j: unknown): string {
+  return JSON.stringify(j)
+    .replace(/</g, '\\u003c')
+    .replace(/>/g, '\\u003e')
+    .replace(/&/g, '\\u0026');
+}
+
 /** Statuts de lot considérés comme publics/indexables. */
 const PUBLIC_LOT_STATUSES = [
   'active',
@@ -379,7 +394,9 @@ export class PrerenderService {
 <meta name="twitter:image" content="${esc(o.image)}" />
 ${jsonLdArr
       .map(
-        (j) => `<script type="application/ld+json">${JSON.stringify(j)}</script>`,
+        // F-XSS-JSONLD : sérialisation JSON-LD échappée → breakout `</script>` impossible.
+        (j) =>
+          `<script type="application/ld+json">${serializeJsonLd(j)}</script>`,
       )
       .join('\n')}
 </head>

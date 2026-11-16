@@ -184,12 +184,27 @@ export class SellerSettlementService {
   // ── DB ──────────────────────────────────────────────────────────────────
   async getSettlementsForSale(
     saleId: string | null,
+    ownerUserId?: string | null,
   ): Promise<FinancialSettlement[]> {
     if (!this.isEnabled() || !saleId || !this.settlementRepo) return [];
     try {
-      return await this.settlementRepo.find({
+      const all = await this.settlementRepo.find({
         where: { saleId, status: 'LOCKED' as any },
       });
+      // F-AUTHZ-SETTLE : si un propriétaire (vendeur) est fourni, on restreint aux
+      // lots lui appartenant (via lots.seller_id résolu depuis son user_id). Sans
+      // ce filtre, un vendeur récupérait le décompte financier complet (prix, comm.,
+      // TVA, net) de la vente d'un AUTRE vendeur. Appel sans ownerUserId (admin /
+      // chemins internes) → inchangé.
+      if (!ownerUserId) return all;
+      const sellerId = await this.resolveSellerId(ownerUserId);
+      if (!sellerId || !this.dataSource) return [];
+      const owned = await this.dataSource.query(
+        `SELECT id FROM mazadtn.lots WHERE sale_id = $1 AND seller_id = $2`,
+        [saleId, sellerId],
+      );
+      const ownedIds = new Set((owned || []).map((r: any) => r.id));
+      return all.filter((s) => ownedIds.has(s.lotId));
     } catch (e) {
       this.logger.warn(`[F0.3] lookup settlements sale=${saleId}: ${(e as Error).message}`);
       return [];
@@ -202,13 +217,26 @@ export class SellerSettlementService {
    */
   async buildForSale(
     saleId: string | null,
-    opts: { sellerId?: string | null; totalLots?: number | null; generatedAt: string },
+    opts: {
+      sellerId?: string | null;
+      userId?: string | null;
+      role?: string | null;
+      totalLots?: number | null;
+      generatedAt: string;
+    },
   ): Promise<{
     statement: SellerSettlementStatement;
     settlementHash: string;
     documentHash: string;
   } | null> {
-    const settlements = await this.getSettlementsForSale(saleId);
+    // F-AUTHZ-SETTLE : un appelant vendeur est scopé à ses propres lots ; les
+    // rôles privilégiés (admin/super_admin/superviseur) et les chemins internes
+    // (sans rôle) voient l'intégralité de la vente (comportement historique).
+    const role = String(opts.role || '').toLowerCase();
+    const privileged =
+      role === 'admin' || role === 'super_admin' || role === 'supervisor';
+    const ownerUserId = !privileged && role ? opts.userId ?? null : null;
+    const settlements = await this.getSettlementsForSale(saleId, ownerUserId);
     if (!settlements.length) return null;
     const statement = SellerSettlementService.buildStatement(settlements, opts);
     const settlementHash = SellerSettlementService.computeSettlementHash(settlements);

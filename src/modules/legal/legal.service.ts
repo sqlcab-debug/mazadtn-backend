@@ -724,6 +724,26 @@ export class LegalService {
       );
     }
 
+    // F-AUTHZ-LEGAL (audit sécurité 2026-11-16) : seul l'huissier ASSIGNÉ (ou un
+    // admin/superviseur) peut VALIDER juridiquement la vente. Sans cette garde,
+    // n'importe quel huissier (même non assigné, d'un autre dossier) pouvait faire
+    // avancer la vente d'autrui vers publication. Symétrique à rejectByBailiff.
+    {
+      const actorRole = String(args.actor?.role || '').toLowerCase();
+      const actorId = this.actorIdOf(args.actor);
+      const isStaff =
+        actorRole === 'admin' ||
+        actorRole === 'super_admin' ||
+        actorRole === 'supervisor';
+      if (isBailiffRole(actorRole) && !isStaff) {
+        if (!review.bailiffId || review.bailiffId !== actorId) {
+          throw new ForbiddenException(
+            "Accès refusé : vous n'êtes pas l'huissier assigné à cette révision.",
+          );
+        }
+      }
+    }
+
     // ── ÉTAPE 3A — Garde de complétude documentaire (double flag, OFF par défaut) ──
     // N'a d'effet que si BAILIFF_DOCUMENT_CHECKLIST_ENABLED && BAILIFF_DOCUMENT_BLOCKING_ENABLED.
     // Ne bloque JAMAIS rétroactivement : seules les exigences approved+active+required+blocking

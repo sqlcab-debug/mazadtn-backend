@@ -171,6 +171,7 @@ export class UsersService {
       city?: string;
       country?: string;
       password?: string;
+      currentPassword?: string;
       languageCode?: string | null;
     },
   ): Promise<User> {
@@ -197,6 +198,20 @@ export class UsersService {
     }
 
     if (data.password) {
+      // F-AUTH-PWD (audit sécurité 2026-11-16) : un porteur de JWT valide ne peut
+      // pas changer le mot de passe sans prouver le mot de passe ACTUEL (empêche la
+      // prise de contrôle via token volé / session non révoquée). Les comptes sans
+      // mot de passe (OAuth) peuvent en définir un initial (rien à comparer).
+      if (user.passwordHash) {
+        const ok =
+          !!data.currentPassword &&
+          (await bcrypt.compare(data.currentPassword, user.passwordHash));
+        if (!ok) {
+          throw new BadRequestException(
+            'Mot de passe actuel incorrect ou manquant.',
+          );
+        }
+      }
       user.passwordHash = await bcrypt.hash(data.password, 10);
     }
 

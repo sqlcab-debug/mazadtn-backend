@@ -80,6 +80,8 @@ export class UsersController {
       city: body.city,
       country: body.country,
       password: body.password,
+      // F-AUTH-PWD (audit sécurité 2026-11-16) : mot de passe actuel requis pour tout changement.
+      currentPassword: body.current_password ?? body.currentPassword,
       // PHASE 7 — préférence linguistique de l'acheteur (additif, rétro-compatible).
       languageCode: body.languageCode ?? body.language_code,
     });
