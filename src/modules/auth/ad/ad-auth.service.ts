@@ -70,8 +70,8 @@ export class AdAuthService {
     if (!sam || !password) {
       throw new BadRequestException('Identifiant et mot de passe requis.');
     }
-    // #9 — pilote : un seul compte AD autorisé.
-    if (sam.toLowerCase() !== cfg.allowedSam.toLowerCase()) {
+    // #9 — pilote : liste de comptes AD autorisés (sAMAccountName), insensible à la casse.
+    if (!cfg.allowedSams.includes(sam.toLowerCase())) {
       throw new ForbiddenException('Compte AD non autorisé pour ce pilote.');
     }
 

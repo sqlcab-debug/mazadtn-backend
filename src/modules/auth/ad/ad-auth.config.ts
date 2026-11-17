@@ -20,11 +20,20 @@ export interface AdConfig {
   baseDN: string;      // DC=SQLFM,DC=Prod
   netbios: string;     // SQLFM (pour le bind DOMAIN\sam)
   caCertPath: string;  // ancre TLS (cert public du DC, empreinte 2B23…)
-  allowedSam: string;  // pilote : unique compte autorisé (o-miladi)
+  allowedSam: string;  // compat : premier compte autorisé (= allowedSams[0])
+  allowedSams: string[]; // pilote : comptes AD autorisés (sAMAccountName, minuscule)
   emailDomain: string; // domaine e-mail de repli si l'AD n'a pas de mail
 }
 
 export function getAdConfig(): AdConfig {
+  // Pilote DEV : liste de sAMAccountName autorisés, séparés par des virgules
+  // (ex. `o-miladi,Dev-mazadtn`). Comparaison insensible à la casse. Défaut
+  // rétro-compatible = `o-miladi` seul.
+  const parsed = (process.env.AD_DEV_ALLOWED_SAM || 'o-miladi')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  const allowedSams = parsed.length ? parsed : ['o-miladi'];
   return {
     host: process.env.AD_LDAP_HOST || '192.168.55.30',
     fqdn: process.env.AD_LDAP_FQDN || 'SQLFMProd.SQLFM.Prod',
@@ -32,7 +41,8 @@ export function getAdConfig(): AdConfig {
     baseDN: process.env.AD_BASE_DN || 'DC=SQLFM,DC=Prod',
     netbios: process.env.AD_NETBIOS || 'SQLFM',
     caCertPath: process.env.AD_CA_CERT || '/etc/mazadtn/sqlfmprod_ca.pem',
-    allowedSam: process.env.AD_DEV_ALLOWED_SAM || 'o-miladi',
+    allowedSam: allowedSams[0],
+    allowedSams,
     emailDomain: process.env.AD_EMAIL_DOMAIN || 'sqlfm.prod',
   };
 }
