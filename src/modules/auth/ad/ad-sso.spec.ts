@@ -1,4 +1,5 @@
 import { ForbiddenException, UnauthorizedException } from '@nestjs/common';
+import { JwtService } from '@nestjs/jwt';
 import {
   extractSam,
   mapGroupsToRole,
@@ -147,5 +148,18 @@ describe('AdSsoService.login (dépendances mockées)', () => {
     jest.spyOn<any, any>(svc as any, 'ldapLookupBySam')
       .mockResolvedValue(lookupMember({ memberOf: [memberGroup('Autre')] }));
     await expect(svc.login('x@SQLFM.PROD', 's3cr3t-proxy')).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it('le JWT RÉELLEMENT émis porte une expiration de 15 minutes (exp - iat = 900 s)', async () => {
+    const jwt = new JwtService({ secret: 'test-secret' });
+    const realSvc = new AdSsoService({} as any, jwt);
+    jest.spyOn<any, any>(realSvc as any, 'ldapLookupBySam').mockResolvedValue(lookupMember());
+    jest.spyOn<any, any>(realSvc as any, 'linkOrCreateByGuid')
+      .mockResolvedValue({ id: 'u1', email: 'dev-mazadtn@sqlfm.prod', role: 'admin' });
+    const res = await realSvc.login('Dev-mazadtn@SQLFM.PROD', 's3cr3t-proxy');
+    const decoded: any = jwt.decode(res.token);
+    expect(decoded.role).toBe('buyer');          // rôle = mapping (même compte admin en base)
+    expect(decoded.auth_source).toBe('ad_sso');
+    expect(decoded.exp - decoded.iat).toBe(900);  // 15 min exacts
   });
 });

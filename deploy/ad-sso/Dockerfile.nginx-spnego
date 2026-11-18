@@ -1,0 +1,23 @@
+# nginx + module SPNEGO (Kerberos) pour le SSO DEV. Build multi-étapes : compile le
+# module dynamique contre la MÊME version nginx que l'image de base, puis image finale
+# = nginx stock + le .so + libkrb5. La keytab et le secret ne sont JAMAIS dans l'image.
+ARG NGINX_VERSION=1.25.5
+FROM nginx:${NGINX_VERSION} AS build
+ARG NGINX_VERSION
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential libkrb5-dev libssl-dev libpcre3-dev zlib1g-dev wget git ca-certificates \
+ && wget -q https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz \
+ && tar xf nginx-${NGINX_VERSION}.tar.gz \
+ && git clone --depth 1 https://github.com/stnoonan/spnego-http-auth-nginx-module.git \
+ && cd nginx-${NGINX_VERSION} \
+ && ./configure --with-compat --add-dynamic-module=../spnego-http-auth-nginx-module \
+ && make modules \
+ && cp objs/ngx_http_auth_spnego_module.so /tmp/
+
+FROM nginx:${NGINX_VERSION}
+RUN apt-get update && apt-get install -y --no-install-recommends libkrb5-3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=build /tmp/ngx_http_auth_spnego_module.so /etc/nginx/modules/ngx_http_auth_spnego_module.so
+# load_module doit être chargé en tête de nginx.conf :
+#   load_module modules/ngx_http_auth_spnego_module.so;
+# La keytab est MONTÉE au runtime (:ro), jamais copiée ici.
