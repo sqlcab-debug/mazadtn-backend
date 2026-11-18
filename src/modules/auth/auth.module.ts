@@ -11,6 +11,8 @@ import { AuthService } from './auth.service';
 // AD (DEV only) — parcours de connexion Active Directory, inerte sans AD_DEV_ENABLED=true.
 import { AdAuthController } from './ad/ad-auth.controller';
 import { AdAuthService } from './ad/ad-auth.service';
+import { AdSsoController } from './ad/ad-sso.controller';
+import { AdSsoService } from './ad/ad-sso.service';
 import { JwtStrategy } from './strategies/jwt.strategy';
 import { MfaSecret } from '../security/entities/mfa-secret.entity';
 import { MfaService } from '../security/services/mfa.service';
@@ -40,8 +42,8 @@ import { TurnstileModule } from '../turnstile/turnstile.module';
       }),
     }),
   ],
-  controllers: [AuthController, AdAuthController],
-  providers: [AuthService, JwtStrategy, MfaService, AdAuthService],
+  controllers: [AuthController, AdAuthController, AdSsoController],
+  providers: [AuthService, JwtStrategy, MfaService, AdAuthService, AdSsoService],
   exports: [AuthService],
 })
 export class AuthModule {}
