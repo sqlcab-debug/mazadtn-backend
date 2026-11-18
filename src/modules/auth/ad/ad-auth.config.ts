@@ -22,6 +22,7 @@ export interface AdConfig {
   caCertPath: string;  // ancre TLS (cert public du DC, empreinte 2B23…)
   allowedSam: string;  // compat : premier compte autorisé (= allowedSams[0])
   allowedSams: string[]; // pilote : comptes AD autorisés (sAMAccountName, minuscule)
+  allowedGroup: string; // pilote : nom (CN) d'un groupe AD dont tout membre direct est autorisé (buyer). Vide = désactivé.
   emailDomain: string; // domaine e-mail de repli si l'AD n'a pas de mail
 }
 
@@ -43,6 +44,7 @@ export function getAdConfig(): AdConfig {
     caCertPath: process.env.AD_CA_CERT || '/etc/mazadtn/sqlfmprod_ca.pem',
     allowedSam: allowedSams[0],
     allowedSams,
+    allowedGroup: (process.env.AD_DEV_ALLOWED_GROUP || '').trim(),
     emailDomain: process.env.AD_EMAIL_DOMAIN || 'sqlfm.prod',
   };
 }

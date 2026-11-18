@@ -70,8 +70,11 @@ export class AdAuthService {
     if (!sam || !password) {
       throw new BadRequestException('Identifiant et mot de passe requis.');
     }
-    // #9 — pilote : liste de comptes AD autorisés (sAMAccountName), insensible à la casse.
-    if (!cfg.allowedSams.includes(sam.toLowerCase())) {
+    // #9 — autorisation : allowlist de sAMAccountName (insensible à la casse) et/ou
+    // appartenance à un groupe AD. L'allowlist est vérifiable AVANT le bind ; le groupe
+    // n'est connu qu'APRÈS le bind (via memberOf), donc son contrôle est déporté plus bas.
+    const inSamList = cfg.allowedSams.includes(sam.toLowerCase());
+    if (!cfg.allowedGroup && !inSamList) {
       throw new ForbiddenException('Compte AD non autorisé pour ce pilote.');
     }
 
@@ -121,6 +124,22 @@ export class AdAuthService {
 
     if (!entry || !entry.objectGUID) {
       throw new UnauthorizedException('Compte AD introuvable après authentification.');
+    }
+
+    // #9bis — si un groupe AD est configuré, autoriser tout membre DIRECT de ce groupe
+    // (rôle applicatif buyer pour les nouveaux comptes, cf. #8). Match insensible à la
+    // casse sur le CN du DN présent dans memberOf. L'allowlist reste une voie alternative.
+    if (cfg.allowedGroup) {
+      const memberOf = Array.isArray(entry.memberOf)
+        ? entry.memberOf
+        : (entry.memberOf ? [entry.memberOf] : []);
+      const prefix = `cn=${cfg.allowedGroup.toLowerCase()},`;
+      const inGroup = memberOf.some(
+        (dn: any) => String(dn).toLowerCase().startsWith(prefix),
+      );
+      if (!inSamList && !inGroup) {
+        throw new ForbiddenException('Compte AD non autorisé pour ce pilote.');
+      }
     }
 
     const uac = parseInt(String(entry.userAccountControl || '0'), 10);
