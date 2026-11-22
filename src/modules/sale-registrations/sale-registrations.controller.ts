@@ -18,6 +18,7 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   UseGuards,
 } from '@nestjs/common';
@@ -85,6 +86,54 @@ export class SaleRegistrationsController {
   }
 
   // ─── Admin / Vendeur ──────────────────────────────────────────────────────
+
+  /**
+   * GET /sales/:saleId/registrations/count
+   * Admin ou vendeur propriétaire : total des inscriptions (TOUS statuts).
+   * Alimente le compteur du panneau « Détails de la vente ».
+   */
+  @Get(':saleId/registrations/count')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  async getRegistrationsCount(
+    @Param('saleId') saleId: string,
+    @Req() req: any,
+  ) {
+    return this.service.countRegistrationsForSale(saleId, {
+      userId: req.user?.sub ?? req.user?.id ?? null,
+      role: req.user?.role ?? null,
+    });
+  }
+
+  /**
+   * GET /sales/:saleId/registrations/summary?page&pageSize&status
+   * Admin ou vendeur propriétaire : résumé paginé (prénom, nom, date, statut).
+   * Champs minimisés (pas d'e-mail/user_id/caution). Pagination + filtre statut
+   * côté serveur. Même périmètre que /registrations et /count.
+   */
+  @Get(':saleId/registrations/summary')
+  @UseGuards(RolesGuard)
+  @Roles(UserRole.SELLER, UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  async getRegistrationsSummary(
+    @Param('saleId') saleId: string,
+    @Req() req: any,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('status') status?: string,
+  ) {
+    return this.service.getRegistrationsSummary(
+      saleId,
+      {
+        userId: req.user?.sub ?? req.user?.id ?? null,
+        role: req.user?.role ?? null,
+      },
+      {
+        page: page != null ? Number(page) : undefined,
+        pageSize: pageSize != null ? Number(pageSize) : undefined,
+        status: status ?? null,
+      },
+    );
+  }
 
   /**
    * GET /sales/:saleId/registrations

@@ -293,29 +293,49 @@ export class SaleRegistrationsService {
   // Admin
   // ─────────────────────────────────────────────────────────────────────────
 
+  // Statuts d'inscription reconnus (pour le filtre de la lecture admin).
+  private static readonly REGISTRATION_STATUSES = [
+    'pending_payment',
+    'approved',
+    'rejected',
+    'cancelled',
+  ];
+
+  /**
+   * F-AUTHZ-REG (audit sécurité 2026-11-16) : scoping propriétaire OBLIGATOIRE.
+   * Sans ce contrôle, tout compte vendeur (auto-inscriptible) énumérait la PII
+   * (e-mails, user_id, statut caution) de TOUS les acheteurs de N'IMPORTE QUELLE
+   * vente via un saleId arbitraire. Un vendeur ne voit que les ventes qu'il a
+   * créées ; admin/super_admin gardent l'accès global.
+   *
+   * Helper partagé : compteur, résumé paginé ET liste complète passent TOUS par
+   * ce même contrôle, pour garantir un périmètre identique.
+   */
+  private async assertCanReadRegistrations(
+    saleId: string,
+    actor?: { userId?: string | null; role?: string | null },
+  ): Promise<void> {
+    const role = String(actor?.role || '').toLowerCase();
+    const isPrivileged = role === 'admin' || role === 'super_admin';
+    if (isPrivileged) return;
+
+    const owns = await this.dataSource.query(
+      `SELECT 1 FROM mazadtn.sales WHERE id = $1 AND created_by = $2 LIMIT 1`,
+      [saleId, actor?.userId ?? null],
+    );
+    if (!owns?.length) {
+      throw new ForbiddenException(
+        'Accès refusé : cette vente ne vous appartient pas.',
+      );
+    }
+  }
+
   /** Liste toutes les inscriptions pour une vente (admin/vendeur propriétaire). */
   async getRegistrationsForSale(
     saleId: string,
     actor?: { userId?: string | null; role?: string | null },
   ) {
-    // F-AUTHZ-REG (audit sécurité 2026-11-16) : scoping propriétaire OBLIGATOIRE.
-    // Sans ce contrôle, tout compte vendeur (auto-inscriptible) énumérait la PII
-    // (e-mails, user_id, statut caution) de TOUS les acheteurs de N'IMPORTE QUELLE
-    // vente via un saleId arbitraire. Un vendeur ne voit que les ventes qu'il a
-    // créées ; admin/super_admin gardent l'accès global.
-    const role = String(actor?.role || '').toLowerCase();
-    const isPrivileged = role === 'admin' || role === 'super_admin';
-    if (!isPrivileged) {
-      const owns = await this.dataSource.query(
-        `SELECT 1 FROM mazadtn.sales WHERE id = $1 AND created_by = $2 LIMIT 1`,
-        [saleId, actor?.userId ?? null],
-      );
-      if (!owns?.length) {
-        throw new ForbiddenException(
-          "Accès refusé : cette vente ne vous appartient pas.",
-        );
-      }
-    }
+    await this.assertCanReadRegistrations(saleId, actor);
 
     const rows = await this.dataSource.query(
       `SELECT * FROM mazadtn.sale_registrations
@@ -324,6 +344,129 @@ export class SaleRegistrationsService {
       [saleId],
     );
     return rows.map((r: any) => this.normalize(r));
+  }
+
+  /**
+   * Compteur d'inscriptions d'une vente, TOUS STATUTS confondus.
+   * Même périmètre que la liste (scoping propriétaire). Utilisé par le panneau
+   * admin pour afficher le total de la vente sélectionnée.
+   */
+  async countRegistrationsForSale(
+    saleId: string,
+    actor?: { userId?: string | null; role?: string | null },
+  ): Promise<{ total: number }> {
+    await this.assertCanReadRegistrations(saleId, actor);
+
+    const rows = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS total
+       FROM mazadtn.sale_registrations
+       WHERE sale_id = $1`,
+      [saleId],
+    );
+    return { total: Number(rows?.[0]?.total ?? 0) };
+  }
+
+  /**
+   * Lecture admin ciblée : résumé paginé des inscriptions d'une vente.
+   * Renvoie UNIQUEMENT les champs affichés (prénom, nom, date, statut) — pas
+   * d'e-mail, d'user_id ni de détails caution (minimisation PII). Pagination et
+   * filtre statut côté serveur. `total` reste le total tous statuts ; `filtered`
+   * est le total sous le filtre actif.
+   */
+  async getRegistrationsSummary(
+    saleId: string,
+    actor?: { userId?: string | null; role?: string | null },
+    opts?: { page?: number; pageSize?: number; status?: string | null },
+  ): Promise<{
+    total: number;
+    filtered: number;
+    page: number;
+    pageSize: number;
+    items: Array<{
+      id: string;
+      first_name: string;
+      last_name: string;
+      registered_at: any;
+      status: string;
+    }>;
+  }> {
+    await this.assertCanReadRegistrations(saleId, actor);
+
+    // Validation / normalisation des paramètres de pagination.
+    const page = Math.max(1, Math.trunc(Number(opts?.page) || 1));
+    const rawSize = Math.trunc(Number(opts?.pageSize) || 20);
+    const pageSize = Math.min(100, Math.max(1, rawSize));
+    const offset = (page - 1) * pageSize;
+
+    // Filtre statut : ignoré s'il n'est pas dans la liste blanche.
+    const statusRaw = String(opts?.status ?? '').trim().toLowerCase();
+    const status =
+      statusRaw &&
+      SaleRegistrationsService.REGISTRATION_STATUSES.includes(statusRaw)
+        ? statusRaw
+        : null;
+
+    // Total TOUS statuts (= compteur du panneau).
+    const totalRows = await this.dataSource.query(
+      `SELECT COUNT(*)::int AS total
+       FROM mazadtn.sale_registrations
+       WHERE sale_id = $1`,
+      [saleId],
+    );
+    const total = Number(totalRows?.[0]?.total ?? 0);
+
+    // Total sous le filtre actif.
+    let filtered = total;
+    if (status) {
+      const fRows = await this.dataSource.query(
+        `SELECT COUNT(*)::int AS c
+         FROM mazadtn.sale_registrations
+         WHERE sale_id = $1 AND status = $2`,
+        [saleId, status],
+      );
+      filtered = Number(fRows?.[0]?.c ?? 0);
+    }
+
+    // Page de résultats — jointure users pour prénom/nom, repli sur buyer_name.
+    const params: any[] = [saleId];
+    let where = 'sr.sale_id = $1';
+    if (status) {
+      params.push(status);
+      where += ` AND sr.status = $${params.length}`;
+    }
+    params.push(pageSize);
+    const limitIdx = params.length;
+    params.push(offset);
+    const offsetIdx = params.length;
+
+    const rows = await this.dataSource.query(
+      `SELECT
+         sr.id,
+         sr.status,
+         sr.registered_at,
+         COALESCE(NULLIF(TRIM(u.first_name), ''), '') AS first_name,
+         COALESCE(NULLIF(TRIM(u.last_name), ''), NULLIF(TRIM(sr.buyer_name), ''), '') AS last_name
+       FROM mazadtn.sale_registrations sr
+       LEFT JOIN mazadtn.users u ON u.id = sr.buyer_user_id
+       WHERE ${where}
+       ORDER BY sr.registered_at DESC
+       LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+      params,
+    );
+
+    return {
+      total,
+      filtered,
+      page,
+      pageSize,
+      items: rows.map((r: any) => ({
+        id: r.id,
+        first_name: r.first_name ?? '',
+        last_name: r.last_name ?? '',
+        registered_at: r.registered_at,
+        status: r.status,
+      })),
+    };
   }
 
   /** Admin approuve manuellement une inscription (ex : après vérification cheque). */
