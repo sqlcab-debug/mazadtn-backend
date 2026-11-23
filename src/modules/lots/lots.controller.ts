@@ -43,8 +43,18 @@ export class LotsController {
   @Public()
   @UseGuards(OptionalJwtAuthGuard)
   @Get()
-  async findAll(@Query('saleId') saleId: string | undefined, @Req() req: any) {
-    return serializeLotsForViewer(await this.lotsService.findAll(saleId), req?.user);
+  async findAll(
+    @Query('saleId') saleId: string | undefined,
+    @Query('status') status: string | undefined,
+    @Req() req: any,
+  ) {
+    // `status` (ex. ?status=active) filtre la liste par statut de lot ; sans lui,
+    // tous les statuts sont renvoyés. Les lots soft-deleted sont TOUJOURS exclus
+    // (cf. LotsService.findAll).
+    return serializeLotsForViewer(
+      await this.lotsService.findAll(saleId, status),
+      req?.user,
+    );
   }
 
   @Public()
@@ -68,6 +78,32 @@ export class LotsController {
   @Get('results')
   async findResults(@Req() req: any) {
     return serializeLotsForViewer(await this.lotsService.findResults(), req?.user);
+  }
+
+  // ADMIN uniquement — adjudications des lots vendus (onglets « Lots vendus par
+  // vendeur » / « Adjudicataires par lot » de la page « Enchères terminées »).
+  // Contient des données acheteur (nom/prénom du gagnant) ⇒ JWT + rôle ADMIN requis,
+  // champs acheteur limités au strict nécessaire. Déclaré AVANT `@Get(':id')` pour
+  // que le segment statique `sold-adjudications` ne soit pas capté par la route :id.
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN, UserRole.SUPER_ADMIN)
+  @Get('sold-adjudications')
+  async soldAdjudications(
+    @Query('mode') mode?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+    @Query('search') search?: string,
+    @Query('sellerId') sellerId?: string,
+    @Query('winner') winner?: string,
+  ) {
+    return this.lotsService.findSoldAdjudications({
+      mode,
+      page,
+      pageSize,
+      search,
+      sellerId,
+      winner,
+    });
   }
 
   // Résolution publique par UUID OU slug (URLs SEO /lot/<slug>).

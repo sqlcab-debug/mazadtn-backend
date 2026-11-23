@@ -195,8 +195,8 @@ export class LotsService {
     };
   }
 
-  async findAll(saleId?: string): Promise<any[]> {
-    const lots = saleId
+  async findAll(saleId?: string, status?: string): Promise<any[]> {
+    const rawLots = saleId
       ? await this.lotsRepository.find({
           where: { saleId } as any,
           order: { createdAt: 'DESC' },
@@ -204,6 +204,43 @@ export class LotsService {
       : await this.lotsRepository.find({
           order: { createdAt: 'DESC' },
         });
+
+    // Sécurité/cohérence : l'entité Lot ne mappe PAS `deleted_at`, donc le repo
+    // renvoie AUSSI les lots SOFT-DELETED. Le resolver détail (findByIdOrSlug,
+    // `deleted_at IS NULL`) et le catalogue (findActive) les excluent déjà ; cette
+    // liste — publique via GET /lots(?saleId=) — doit faire de même, sinon un lot
+    // supprimé reste exposé alors que sa page détail renvoie 404. Incident
+    // 2026-11-18 (slug « chaise-de-bureau-5bqnq », statut `cancelled`). On récupère
+    // les IDs supprimés en SQL pour les exclure à la source (tous les appelants).
+    const deletedRows = await this.dataSource
+      .query(`SELECT id::text AS id FROM mazadtn.lots WHERE deleted_at IS NOT NULL`)
+      .catch(() => []);
+    const deletedLotIds = new Set(
+      (deletedRows || []).map((r: any) => String(r.id)),
+    );
+
+    // Filtre de statut OPTIONNEL (ex. `?status=active`) : liste séparée par des
+    // virgules, comparaison insensible à la casse. Sans ce paramètre, tous les
+    // statuts sont renvoyés (hors supprimés) → les vues internes (huissier /
+    // superviseur / admin) conservent leur comportement. Avec `status=active`, un
+    // lot `cancelled` est donc exclu (il ne correspond pas au filtre).
+    const statusFilter = new Set(
+      String(status || '')
+        .split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
+    );
+
+    const lots = rawLots.filter((lot: any) => {
+      if (deletedLotIds.has(String(lot.id))) return false;
+      if (
+        statusFilter.size &&
+        !statusFilter.has(String(lot.status || '').toLowerCase())
+      ) {
+        return false;
+      }
+      return true;
+    });
 
     const saleIds = [...new Set(lots.map((x) => x.saleId).filter(Boolean))] as string[];
     const sales = saleIds.length
@@ -410,6 +447,185 @@ export class LotsService {
         lot.sellerName || lot.seller_name ||
         'Vendeur inconnu',
     }));
+  }
+
+  /**
+   * ADMIN — Adjudications des lots VENDUS (pour « Enchères terminées » → onglets
+   * « Lots vendus par vendeur » et « Adjudicataires par lot »).
+   *
+   * Source de vérité :
+   *  - vendeur / statut vendu / prix final / date de clôture : table `lots`
+   *    (seller_id→sellers, status='sold', current_price, ends_at) ;
+   *  - adjudicataire (gagnant) + prix d'adjudication : table `payments`
+   *    (winner_user_id, winner_name, adjudication_price) ;
+   *  - prénom/nom du gagnant : `users` (via winner_user_id), repli = découpe de winner_name.
+   *
+   * Ensemble canonique = lots `sold` AVEC un paiement FINAL non annulé. `DISTINCT ON
+   * (lot_id) … ORDER BY created_at DESC` ⇒ en cas de RÉATTRIBUTION, le dernier paiement
+   * (gagnant final) l'emporte ; une ADJUDICATION ANNULÉE (status='cancelled') sans
+   * réattribution ⇒ le lot sort de l'ensemble (ni compté, ni listé). Un lot n'apparaît
+   * donc qu'UNE fois ⇒ les totaux concordent entre les deux onglets.
+   * Vendeurs/lots de TEST et lots soft-deleted exclus (même règle que findFinished).
+   * PII acheteur limitée au strict nécessaire (prénom/nom/ id gagnant) — route admin only.
+   */
+  async findSoldAdjudications(
+    opts: {
+      mode?: string;
+      page?: number | string;
+      pageSize?: number | string;
+      search?: string;
+      sellerId?: string;
+      winner?: string;
+    } = {},
+  ): Promise<any> {
+    const mode = opts.mode === 'by-seller' ? 'by-seller' : 'by-lot';
+    const page = Math.max(1, parseInt(String(opts.page ?? '1'), 10) || 1);
+    const pageSize = Math.min(
+      200,
+      Math.max(1, parseInt(String(opts.pageSize ?? '20'), 10) || 20),
+    );
+    const search = String(opts.search || '').trim().toLowerCase();
+    const sellerId = String(opts.sellerId || '').trim();
+    const winnerQ = String(opts.winner || '').trim().toLowerCase();
+
+    const rows: any[] = await this.dataSource
+      .query(`
+        WITH final_pay AS (
+          SELECT DISTINCT ON (p.lot_id)
+                 p.lot_id, p.winner_user_id, p.winner_name, p.adjudication_price
+          FROM mazadtn.payments p
+          WHERE lower(COALESCE(p.status, '')) <> 'cancelled'
+          ORDER BY p.lot_id, p.created_at DESC NULLS LAST
+        )
+        SELECT l.id::text                                   AS "lotId",
+               l.reference                                  AS "reference",
+               l.lot_number                                 AS "lotNumber",
+               l.title                                      AS "title",
+               l.sale_id::text                              AS "saleId",
+               s.title                                      AS "saleTitle",
+               l.seller_id::text                            AS "sellerId",
+               COALESCE(se.display_name, se.company_name, se.email, l.seller_name, 'Vendeur inconnu') AS "sellerName",
+               fp.winner_user_id::text                      AS "winnerUserId",
+               u.first_name                                 AS "winnerFirstName",
+               u.last_name                                  AS "winnerLastName",
+               fp.winner_name                               AS "winnerName",
+               COALESCE(fp.adjudication_price, l.current_price, 0)::float8 AS "adjudicationPrice",
+               l.ends_at                                    AS "closedAt"
+        FROM mazadtn.lots l
+        JOIN final_pay fp ON fp.lot_id = l.id
+        LEFT JOIN mazadtn.sales   s  ON s.id  = l.sale_id
+        LEFT JOIN mazadtn.sellers se ON se.id = l.seller_id
+        LEFT JOIN mazadtn.users   u  ON u.id  = fp.winner_user_id
+        WHERE l.deleted_at IS NULL
+          AND lower(COALESCE(l.status, '')) = 'sold'
+          AND NOT (COALESCE(se.company_name, '') ~* '(test|demo|pilot|sample|huissier|f0\\.)'
+                OR COALESCE(se.display_name, '') ~* '(test|demo|pilot|sample|huissier|f0\\.)')
+          AND NOT (COALESCE(l.title, '') || ' ' || COALESCE(l.lot_number, '') || ' ' ||
+                   COALESCE(l.reference, '') || ' ' || COALESCE(l.seller_name, '')
+                   ~* '(lot-test|lot-pilote|pilot-seller|test seller)')
+        ORDER BY l.ends_at DESC NULLS LAST
+      `)
+      .catch(() => []);
+
+    // Repli prénom/nom depuis winner_name si l'utilisateur n'est plus lié.
+    const splitName = (full: string) => {
+      const t = String(full || '').trim();
+      if (!t) return { first: '', last: '' };
+      const parts = t.split(/\s+/);
+      if (parts.length === 1) return { first: parts[0], last: '' };
+      return { first: parts[0], last: parts.slice(1).join(' ') };
+    };
+    const items = rows.map((r) => {
+      let first = r.winnerFirstName || '';
+      let last = r.winnerLastName || '';
+      if (!first && !last && r.winnerName) {
+        const s = splitName(r.winnerName);
+        first = s.first;
+        last = s.last;
+      }
+      return {
+        lotId: r.lotId,
+        reference: r.reference || r.lotNumber || null,
+        lotNumber: r.lotNumber || null,
+        title: r.title || '',
+        saleId: r.saleId || null,
+        saleTitle: r.saleTitle || null,
+        sellerId: r.sellerId || null,
+        sellerName: r.sellerName || 'Vendeur inconnu',
+        winnerUserId: r.winnerUserId || null,
+        winnerFirstName: first || '',
+        winnerLastName: last || '',
+        winnerName:
+          r.winnerName || `${first} ${last}`.trim() || '—',
+        adjudicationPrice: Number(r.adjudicationPrice || 0),
+        closedAt: r.closedAt || null,
+      };
+    });
+
+    // Filtres (appliqués AVANT pagination → totaux sur résultats filtrés).
+    let filtered = items;
+    if (search) {
+      filtered = filtered.filter((it) =>
+        [it.reference, it.lotNumber, it.title, it.saleTitle]
+          .some((v) => String(v || '').toLowerCase().includes(search)),
+      );
+    }
+    if (sellerId) {
+      filtered = filtered.filter((it) => String(it.sellerId) === sellerId);
+    }
+    if (winnerQ) {
+      filtered = filtered.filter((it) =>
+        [it.winnerFirstName, it.winnerLastName, it.winnerName]
+          .some((v) => String(v || '').toLowerCase().includes(winnerQ)),
+      );
+    }
+
+    if (mode === 'by-seller') {
+      const map = new Map<string, any>();
+      for (const it of filtered) {
+        const key = it.sellerId || `name:${it.sellerName}`;
+        if (!map.has(key))
+          map.set(key, {
+            sellerId: it.sellerId,
+            sellerName: it.sellerName,
+            soldCount: 0,
+            totalAmount: 0,
+          });
+        const g = map.get(key);
+        g.soldCount += 1;
+        g.totalAmount += Number(it.adjudicationPrice || 0);
+      }
+      const sellers = [...map.values()].sort(
+        (a, b) => b.soldCount - a.soldCount || b.totalAmount - a.totalAmount,
+      );
+      return {
+        mode,
+        items: sellers,
+        totals: {
+          sellers: sellers.length,
+          lots: filtered.length,
+          amount: filtered.reduce((s, it) => s + Number(it.adjudicationPrice || 0), 0),
+        },
+      };
+    }
+
+    // mode by-lot : pagination + totaux sur l'ensemble filtré.
+    const total = filtered.length;
+    const totalAmount = filtered.reduce(
+      (s, it) => s + Number(it.adjudicationPrice || 0),
+      0,
+    );
+    const start = (page - 1) * pageSize;
+    const paged = filtered.slice(start, start + pageSize);
+    return {
+      mode,
+      items: paged,
+      total,
+      filtered: total,
+      page,
+      pageSize,
+      totals: { lots: total, amount: totalAmount },
+    };
   }
 
   /**
