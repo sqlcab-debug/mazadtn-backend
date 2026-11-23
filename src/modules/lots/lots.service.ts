@@ -460,11 +460,15 @@ export class LotsService {
    *    (winner_user_id, winner_name, adjudication_price) ;
    *  - prénom/nom du gagnant : `users` (via winner_user_id), repli = découpe de winner_name.
    *
-   * Ensemble canonique = lots `sold` AVEC un paiement FINAL non annulé. `DISTINCT ON
-   * (lot_id) … ORDER BY created_at DESC` ⇒ en cas de RÉATTRIBUTION, le dernier paiement
-   * (gagnant final) l'emporte ; une ADJUDICATION ANNULÉE (status='cancelled') sans
-   * réattribution ⇒ le lot sort de l'ensemble (ni compté, ni listé). Un lot n'apparaît
-   * donc qu'UNE fois ⇒ les totaux concordent entre les deux onglets.
+   * Ensemble canonique = lots `status='sold'` dont le paiement LE PLUS RÉCENT n'est
+   * PAS annulé. Règle métier (vérifiée dans le code) : 1 paiement/lot ; la
+   * réattribution n'est pas modélisée (aucun 2e paiement, aucune mise à jour de
+   * gagnant) ; un DÉFAUT annule le paiement ET repasse le lot en 'unsold'
+   * (processDefaultedPayments) ⇒ il sort déjà par le filtre status='sold'.
+   * Défense supplémentaire : on prend le dernier paiement (déterministe à date
+   * égale via `id`) et on exclut s'il est 'cancelled' — on ne RESSUSCITE jamais un
+   * ancien gagnant (ex. réattribution annulée alors qu'un paiement antérieur reste
+   * non annulé). Un lot n'apparaît qu'UNE fois ⇒ totaux concordants entre onglets.
    * Vendeurs/lots de TEST et lots soft-deleted exclus (même règle que findFinished).
    * PII acheteur limitée au strict nécessaire (prénom/nom/ id gagnant) — route admin only.
    */
@@ -490,12 +494,16 @@ export class LotsService {
 
     const rows: any[] = await this.dataSource
       .query(`
-        WITH final_pay AS (
+        WITH latest_pay AS (
+          -- Paiement LE PLUS RÉCENT du lot (règle métier : 1 paiement/lot ; la
+          -- réattribution n'est pas modélisée en plateforme, et un défaut annule le
+          -- paiement ET repasse le lot en 'unsold'). On prend le dernier paiement
+          -- (déterministe à date égale via id), et on EXCLUT ensuite si ce dernier
+          -- est 'cancelled' — on ne « ressuscite » JAMAIS un ancien gagnant.
           SELECT DISTINCT ON (p.lot_id)
-                 p.lot_id, p.winner_user_id, p.winner_name, p.adjudication_price
+                 p.lot_id, p.winner_user_id, p.winner_name, p.adjudication_price, p.status
           FROM mazadtn.payments p
-          WHERE lower(COALESCE(p.status, '')) <> 'cancelled'
-          ORDER BY p.lot_id, p.created_at DESC NULLS LAST
+          ORDER BY p.lot_id, p.created_at DESC NULLS LAST, p.id DESC
         )
         SELECT l.id::text                                   AS "lotId",
                l.reference                                  AS "reference",
@@ -512,12 +520,13 @@ export class LotsService {
                COALESCE(fp.adjudication_price, l.current_price, 0)::float8 AS "adjudicationPrice",
                l.ends_at                                    AS "closedAt"
         FROM mazadtn.lots l
-        JOIN final_pay fp ON fp.lot_id = l.id
+        JOIN latest_pay fp ON fp.lot_id = l.id
         LEFT JOIN mazadtn.sales   s  ON s.id  = l.sale_id
         LEFT JOIN mazadtn.sellers se ON se.id = l.seller_id
         LEFT JOIN mazadtn.users   u  ON u.id  = fp.winner_user_id
         WHERE l.deleted_at IS NULL
           AND lower(COALESCE(l.status, '')) = 'sold'
+          AND lower(COALESCE(fp.status, '')) <> 'cancelled'
           AND NOT (COALESCE(se.company_name, '') ~* '(test|demo|pilot|sample|huissier|f0\\.)'
                 OR COALESCE(se.display_name, '') ~* '(test|demo|pilot|sample|huissier|f0\\.)')
           AND NOT (COALESCE(l.title, '') || ' ' || COALESCE(l.lot_number, '') || ' ' ||
