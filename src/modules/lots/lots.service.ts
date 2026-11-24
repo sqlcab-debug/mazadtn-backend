@@ -520,10 +520,10 @@ export class LotsService {
                COALESCE(fp.adjudication_price, l.current_price, 0)::float8 AS "adjudicationPrice",
                l.ends_at                                    AS "closedAt"
         FROM mazadtn.lots l
-        JOIN latest_pay fp ON fp.lot_id = l.id
+        JOIN latest_pay fp ON fp.lot_id = l.id::text
         LEFT JOIN mazadtn.sales   s  ON s.id  = l.sale_id
         LEFT JOIN mazadtn.sellers se ON se.id = l.seller_id
-        LEFT JOIN mazadtn.users   u  ON u.id  = fp.winner_user_id
+        LEFT JOIN mazadtn.users   u  ON u.id::text = fp.winner_user_id
         WHERE l.deleted_at IS NULL
           AND lower(COALESCE(l.status, '')) = 'sold'
           AND lower(COALESCE(fp.status, '')) <> 'cancelled'
