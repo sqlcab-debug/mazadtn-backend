@@ -147,6 +147,11 @@ export class AdminBadgesService {
       return { acked: 0, ...counts0 };
     }
     const ids = Array.isArray(eventIds) ? eventIds : [];
+    // Baseline d'activation : on n'acquitte JAMAIS un événement antérieur (non éligible au
+    // compteur). Le panneau peut présenter des lignes historiques (ex. question ouverte mais
+    // créée avant l'activation) ; le serveur ne doit écrire que les acquittements des
+    // nouveautés réellement comptées (parité stricte ack ⟺ compteur).
+    const base = await this.baseline();
 
     // 1) Parse + valide + regroupe par menu (uniquement signaux connus, pk uuid).
     const byMenu = new Map<string, { pks: string[]; eventIds: string[] }>();
@@ -164,17 +169,19 @@ export class AdminBadgesService {
       byMenu.set(menuKey, bucket);
     }
 
-    // 2) Contrôle d'accès / périmètre : ne garder que les event_id qui référencent un
-    // événement RÉELLEMENT ACTIF (matche `activeWhere`). Un id inexistant, résolu, ou hors
-    // du signal est refusé (jamais acquitté) ⇒ « le serveur refuse les IDs hors périmètre ».
+    // 2) Contrôle d'accès / éligibilité : ne garder que les event_id qui référencent une
+    // NOUVEAUTÉ ÉLIGIBLE — réellement ACTIVE (`activeWhere`) ET postérieure à la baseline
+    // (même critère que le compteur). Un id inexistant, résolu, hors signal, ou antérieur à
+    // l'activation est refusé (jamais acquitté) ⇒ parité stricte ack ⟺ compteur, et aucune
+    // ligne historique écrite.
     const toInsert: Array<{ menuKey: string; eventId: string }> = [];
     for (const [menuKey, bucket] of byMenu.entries()) {
       const s = signalByMenuKey(menuKey)!;
       try {
         const existing: Array<{ id: string }> = await this.dataSource.query(
           `SELECT ${s.pk}::text AS id FROM ${s.table}
-             WHERE ${s.pk} = ANY($1::uuid[]) AND (${s.activeWhere})`,
-          [bucket.pks],
+             WHERE ${s.pk} = ANY($1::uuid[]) AND (${s.activeWhere}) AND (${s.tsExpr}) > $2`,
+          [bucket.pks, base],
         );
         const ok = new Set(existing.map((r) => String(r.id)));
         for (const pk of bucket.pks) {

@@ -144,6 +144,34 @@ describe('AdminBadgesService', () => {
     expect(insertParams).toContain('support:' + UUID2);
   });
 
+  it('ack: régression baseline — n\'écrit PAS un événement antérieur à la baseline (parité ack⟺compteur)', async () => {
+    process.env.ADMIN_BADGES_ENABLED = 'true';
+    const PRE_BASELINE = '44444444-4444-4444-8444-444444444444'; // historique, affiché mais non éligible
+    const insertedIds: string[] = [];
+    // L'access-check SQL filtre ACTIF **ET** > baseline ⇒ seul UUID1 (éligible) est renvoyé ;
+    // PRE_BASELINE n'est pas dans `existing` (exclu par la clause baseline).
+    const ds = makeDS({
+      countRows: [[{ menu_key: 'lot-questions', n: 12 }], [{ menu_key: 'lot-questions', n: 0 }]],
+      existing: [UUID1],
+      onInsert: (_sql, params) => {
+        for (const p of params) if (typeof p === 'string' && p.startsWith('lot-questions:')) insertedIds.push(p);
+      },
+    });
+    const svc = new AdminBadgesService(ds);
+    // Le panneau envoie les 2 lignes AFFICHÉES (1 éligible + 1 historique).
+    const res = await svc.ack(ADMIN, ['lot-questions:' + UUID1, 'lot-questions:' + PRE_BASELINE]);
+    // Seul l'événement éligible est acquitté ; l'historique est refusé (jamais écrit).
+    expect(res.acked).toBe(1);
+    expect(insertedIds).toContain('lot-questions:' + UUID1);
+    expect(insertedIds).not.toContain('lot-questions:' + PRE_BASELINE);
+    // Le SQL d'access-check porte bien le filtre baseline aligné sur le compteur.
+    const accessCheckCall = ds.query.mock.calls.find(
+      (c: any[]) => /ANY\(\$1::uuid\[\]\)/.test(c[0]),
+    );
+    expect(accessCheckCall).toBeDefined();
+    expect(accessCheckCall[0]).toMatch(/\) > \$2/); // (tsExpr) > $2 (baseline)
+  });
+
   it('listEvents: menu inconnu → liste vide, pas de requête de contenu', async () => {
     process.env.ADMIN_BADGES_ENABLED = 'true';
     const ds = makeDS({});
