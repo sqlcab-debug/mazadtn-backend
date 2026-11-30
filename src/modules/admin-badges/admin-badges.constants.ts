@@ -71,12 +71,16 @@ export const BADGE_SIGNALS: BadgeSignal[] = [
     table: 'mazadtn.payments',
     pk: 'id',
     tsExpr: 'created_at',
-    activeWhere: `status IN ('overdue','cancelled')`,
+    // Parité stricte avec le panneau Dunning (getAdminDunningOverview) : onglet Impayés =
+    // status='overdue' ; onglet Défauts = status='cancelled' AND notes ILIKE '%Défaut de
+    // paiement%' (seul `processDefaultedPayments` pose ce statut+note). On exclut donc un
+    // 'cancelled' sans cette note (jamais affiché ⇒ non acquittable) pour que tout événement
+    // compté soit affichable et acquittable.
+    activeWhere: `(status = 'overdue' OR (status = 'cancelled' AND notes ILIKE '%Défaut de paiement%'))`,
     enabled: true,
-    // NB : 'overdue' = impayé en retard (relance) ; 'cancelled' = DÉFAUT de paiement du
+    // NB : 'overdue' = impayé en retard (relance) ; 'cancelled'+note = DÉFAUT de paiement du
     // gagnant (forfait J+5), PAS un échec de passerelle ni une annulation de vente.
-    // Il n'existe pas d'événement « échec de paiement » (paiements manuels).
-    label: 'Impayés & défauts (payments.status overdue=retard / cancelled=défaut gagnant).',
+    label: 'Impayés & défauts (overdue=retard / cancelled+note défaut gagnant) — parité panneau Dunning.',
   },
   {
     menuKey: 'support',
