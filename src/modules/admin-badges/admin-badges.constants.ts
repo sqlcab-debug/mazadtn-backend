@@ -31,14 +31,29 @@ export interface BadgeSignal {
 
 export const BADGE_SIGNALS: BadgeSignal[] = [
   {
+    // Panneau « Supervision juridique » (AdminLegalReviewPanel mode=supervision) : affiche
+    // les reviews status IN (pending, resubmitted). « Vente soumise » = pending (nouvellement
+    // flaggée), resubmitted = retournée au superviseur. ⇒ activeWhere aligné sur ce panneau.
+    menuKey: 'supervision',
+    sectionId: 'validation',
+    table: 'mazadtn.legal_reviews',
+    pk: 'id',
+    tsExpr: 'created_at',
+    activeWhere: `status IN ('pending','resubmitted')`,
+    enabled: true,
+    label: 'Vente soumise / renvoyée au superviseur (legal_reviews.status pending|resubmitted).',
+  },
+  {
+    // Panneau « Validation Huissier » (AdminLegalReviewPanel mode=bailiff) : affiche les
+    // reviews status IN (assigned, in_review). File de l'huissier (déjà assignées). ⇒ aligné.
     menuKey: 'validation-huissier',
     sectionId: 'validation',
     table: 'mazadtn.legal_reviews',
     pk: 'id',
     tsExpr: 'created_at',
-    activeWhere: `status = 'pending'`,
+    activeWhere: `status IN ('assigned','in_review')`,
     enabled: true,
-    label: 'Vente soumise à validation (legal_reviews.status=pending, nouvellement flaggée).',
+    label: 'Vente assignée à l\'huissier en attente de validation (legal_reviews assigned|in_review).',
   },
   {
     menuKey: 'cancellations',
