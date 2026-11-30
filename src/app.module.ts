@@ -71,6 +71,7 @@ import { GrowthReadinessModule } from './modules/growth-readiness/growth-readine
 import { WorkflowAuditModule } from './modules/workflow-audit/workflow-audit.module'; // Sprint V2 — Moteur d'audit Workflow READ-ONLY, gated WORKFLOW_AUDIT_ENABLED OFF
 import { CreatifyModule } from './modules/creatify/creatify.module'; // Connecteur Creatify (vidéos marketing IA, ARABIC_ONLY), gated CREATIFY_ENABLED OFF
 import { OpsMonitoringModule } from './modules/ops-monitoring/ops-monitoring.module'; // Gardien d'exploitation (capture 5xx → cockpit + ticket support), gated OPS_ERROR_WATCHER_ENABLED OFF
+import { AdminBadgesModule } from './modules/admin-badges/admin-badges.module'; // Pastilles de nouveautés sidebar Admin — ADDITIF, gated ADMIN_BADGES_ENABLED OFF, lecture seule signaux + état lu par admin
 import { FraudControlModule } from './modules/fraud-control/fraud-control.module'; // F1.2D — Contrôle Fraude (alerte+analyse, additif)
 import { SecurityEngineModule } from './modules/security-engine/security-engine.module'; // SPRINT 6 — guard global monitor-only (inerte tant que flags OFF)
 import { MigrationsService } from './database/migrations.service';
@@ -178,6 +179,7 @@ import { JwtAuthGuard } from './modules/auth/guards/jwt-auth.guard';
     WorkflowAuditModule,     // Sprint V2 — Moteur d'audit Workflow READ-ONLY (runs/findings) ADDITIF, gated WORKFLOW_AUDIT_ENABLED OFF, aucune mutation métier, aucun cron
     CreatifyModule,          // Connecteur Creatify (vidéos marketing IA, ARABIC_ONLY) — ADDITIF, gated CREATIFY_ENABLED OFF, secrets backend, action admin explicite
     OpsMonitoringModule,     // Gardien d'exploitation — capture 5xx (filtre APP_FILTER) → cockpit Exploitation + ticket support système. ADDITIF, gated OPS_ERROR_WATCHER_ENABLED OFF, table vide hors activation
+    AdminBadgesModule,       // Pastilles de nouveautés sidebar Admin — ADDITIF, gated ADMIN_BADGES_ENABLED OFF, SQL brut lecture seule + tables admin_badge_* (état lu par admin), aucun couplage métier
   ],
   controllers: [AppController],
   providers: [

@@ -34,6 +34,7 @@ import { TEMPORAL_COLLECTION_STATEMENTS } from './migrations/temporal-collection
 import { CREATIFY_STATEMENTS } from './migrations/creatify.ddl';
 import { OPS_ERROR_WATCHER_STATEMENTS } from './migrations/ops-error-watcher.ddl';
 import { MULTILINGUAL_CONTENT_STATEMENTS } from './migrations/multilingual-content.ddl';
+import { ADMIN_BADGES_STATEMENTS } from './migrations/admin-badges.ddl';
 
 @Injectable()
 export class MigrationsService implements OnApplicationBootstrap {
@@ -2096,6 +2097,13 @@ export class MigrationsService implements OnApplicationBootstrap {
     // Strictement additif, sans backfill ; les champs FR d'origine restent canoniques
     // et les variantes ne sont jamais injectées dans les snapshots signés/hachés. ──
     for (const stmt of MULTILINGUAL_CONTENT_STATEMENTS) {
+      await this.run(stmt.label, stmt.sql);
+    }
+    // ── Pastilles de nouveautés (sidebar Admin) : 2 tables ADDITIVES idempotentes
+    // (admin_badge_config = baseline d'activation ; admin_badge_ack = état de lecture
+    // PAR admin, event_id stable). Aucune donnée métier modifiée. Le service ne les
+    // utilise que si ADMIN_BADGES_ENABLED=true (sinon l'UI garde son comportement). ──
+    for (const stmt of ADMIN_BADGES_STATEMENTS) {
       await this.run(stmt.label, stmt.sql);
     }
   }
