@@ -15,7 +15,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { emitGrowth } from '../../common/growth-events';
 
 import { resolveKycRequired, kycBlocksBid } from '../../common/kyc.util';
-import { isReserveMet } from '../../common/reserve.util';
+import { isReserveMet, isReserveReachedEffective } from '../../common/reserve.util';
 import { resolveProxyBid } from './proxy-bid.util';
 
 function toNumber(value: any): number {
@@ -100,6 +100,156 @@ export class BidsService {
     );
     const updRows: any[] = Array.isArray(upd?.[0]) ? upd[0] : (Array.isArray(upd) ? upd : []);
     return { deletedBids: delRows.length, lotReset: updRows.length > 0 };
+  }
+
+  /**
+   * RÈGLE RÉSERVE / MENEUR (2026-11) — chemin dédié « hausse du meneur » SOUS la
+   * réserve. Appelé UNIQUEMENT quand l'acteur est le meneur courant et que la
+   * réserve n'est pas (encore) atteinte. Évite tout « duel du meneur contre
+   * lui-même » dans resolveProxyBid. Exécuté DANS la transaction verrouillée :
+   * un throw (validation) laisse enchères/plafond/date de fin intacts (rollback),
+   * sans produire d'événement métier.
+   *
+   * Deux traitements :
+   *  - PLAFOND seul (isProxy) : met à jour le plafond privé ; prix effectif,
+   *    meneur et priorité de départage INCHANGÉS ; pas d'anti-sniping ; silencieux.
+   *  - MANUELLE : nouvelle ligne gagnante (historique), l'ancienne du même meneur
+   *    passe 'outbid' (superseded) ; pas minimum respecté ; plafond existant
+   *    préservé ; anti-sniping appliqué. Aucune notification « dépassé » au meneur.
+   */
+  private async handleLeaderRaise(ctx: {
+    manager: any;
+    lotRepo: any;
+    bidRepo: any;
+    lot: any;
+    existingWinning: Bid;
+    actorUserId: string;
+    actorEmail: string;
+    actorName: string;
+    amount: number;
+    currentPrice: number;
+    bidIncrement: number;
+    isProxy: boolean;
+    incomingMax: number | null;
+  }): Promise<any> {
+    const { lotRepo, bidRepo, lot, existingWinning, actorUserId, actorEmail, actorName, amount, currentPrice, bidIncrement, isProxy, incomingMax } = ctx;
+    const currentCap = toNumber(existingWinning.maxProxyAmount ?? existingWinning.amount);
+
+    if (isProxy) {
+      // ── HAUSSE DE PLAFOND SEULE (prix effectif inchangé) ──
+      const newCap = incomingMax;
+      if (newCap == null || !Number.isFinite(newCap) || newCap <= currentCap) {
+        throw new BadRequestException(
+          'Le nouveau plafond automatique doit être supérieur à votre plafond actuel.',
+        );
+      }
+      existingWinning.maxProxyAmount = String(newCap);
+      await bidRepo.save(existingWinning); // MAJ en place → bidTime/priorité préservés
+      this.activityLogsService
+        .create({
+          action: 'BID_PROXY_RAISED',
+          entity: 'Bid',
+          entityId: existingWinning.id,
+          userEmail: actorEmail,
+          userName: actorName,
+          details: `Plafond automatique relevé sur lot ${lot.id} (${lot.title || lot.id}) — prix effectif inchangé`,
+          metadata: { lotId: lot.id, bidId: existingWinning.id, newMaxProxyAmount: newCap, bidderUserId: actorUserId, priceUnchanged: currentPrice, leaderCapRaise: true },
+        })
+        .catch(() => {});
+      return {
+        bid: {
+          success: true,
+          bidId: existingWinning.id,
+          lotId: lot.id,
+          bidderUserId: actorUserId,
+          currentPrice: lot.currentPrice,
+          bidCount: Number(lot.bidCount || 0),
+          amount: String(currentPrice),
+          userEmail: actorEmail,
+          userName: actorName,
+          bidTime: existingWinning.bidTime,
+          newEndsAt: null,
+          silentBroadcast: true, // aucune diffusion : rien n'a changé publiquement
+          proxyOutcome: { isProxy: true, youLead: true, finalPrice: currentPrice, autoCounter: false, capRaisedTo: newCap },
+        },
+        emailData: { newBidder: null, outbid: null, winnerName: actorName },
+      };
+    }
+
+    // ── HAUSSE MANUELLE (le meneur relève le prix effectif) ──
+    if (amount <= currentPrice) {
+      throw new BadRequestException(`L’enchère doit être supérieure au prix actuel (${currentPrice} TND)`);
+    }
+    if (bidIncrement > 0 && amount < currentPrice + bidIncrement) {
+      throw new BadRequestException(`L’enchère doit être au minimum de ${currentPrice + bidIncrement} TND`);
+    }
+    // Historique : la ligne gagnante du MÊME meneur devient 'outbid' (superseded).
+    existingWinning.status = 'outbid';
+    await bidRepo.save(existingWinning);
+    // Préserve le plafond déjà enregistré (jamais en dessous du nouveau montant).
+    const preservedMax =
+      existingWinning.maxProxyAmount != null
+        ? Math.max(toNumber(existingWinning.maxProxyAmount), amount)
+        : null;
+    const newBid: Bid = await bidRepo.save(
+      bidRepo.create({
+        lotId: lot.id,
+        bidderUserId: actorUserId,
+        amount: String(amount),
+        userEmail: actorEmail,
+        userName: actorName,
+        isProxy: !!existingWinning.isProxy,
+        maxProxyAmount: preservedMax != null ? String(preservedMax) : null,
+        status: 'winning',
+        bidTime: new Date(),
+      }),
+    );
+    lot.currentPrice = String(amount);
+    lot.bidCount = Number(lot.bidCount || 0) + 1;
+    await lotRepo.save(lot);
+    // Anti-sniping (mouvement de prix réel).
+    let newEndsAt: Date | null = null;
+    const extMinutes = lot.autoExtendMinutes;
+    if (extMinutes && lot.endsAt) {
+      const nowMs = Date.now();
+      const endsAtMs = new Date(lot.endsAt).getTime();
+      const minutesLeft = (endsAtMs - nowMs) / 60000;
+      if (minutesLeft >= 0 && minutesLeft <= extMinutes) {
+        newEndsAt = new Date(nowMs + extMinutes * 60000);
+        lot.endsAt = newEndsAt;
+        await lotRepo.save(lot);
+      }
+    }
+    this.activityLogsService
+      .create({
+        action: 'BID_PLACED',
+        entity: 'Bid',
+        entityId: newBid.id,
+        userEmail: actorEmail,
+        userName: actorName,
+        details: `Hausse manuelle du meneur à ${amount} TND sur lot ${lot.id} (${lot.title || lot.id})`,
+        metadata: { lotId: lot.id, bidId: newBid.id, amount, bidderUserId: actorUserId, previousPrice: currentPrice, newPrice: amount, leaderSelfRaise: true, youLead: true },
+      })
+      .catch(() => {});
+    return {
+      bid: {
+        success: true,
+        bidId: newBid.id,
+        lotId: lot.id,
+        bidderUserId: actorUserId,
+        currentPrice: lot.currentPrice,
+        bidCount: lot.bidCount,
+        amount: String(amount),
+        userEmail: actorEmail,
+        userName: actorName,
+        bidTime: newBid.bidTime,
+        newEndsAt: newEndsAt ? newEndsAt.toISOString() : null,
+        silentBroadcast: false,
+        proxyOutcome: { isProxy: false, youLead: true, finalPrice: amount, autoCounter: false },
+      },
+      // Aucune notification « dépassé » au meneur (il supersede sa propre enchère).
+      emailData: { newBidder: null, outbid: null, winnerName: actorName },
+    };
   }
 
   async create(data: any, actor?: any): Promise<any> {
@@ -307,6 +457,67 @@ export class BidsService {
       const currentPrice = toNumber(lot.currentPrice || lot.startingPrice || 0);
       const bidIncrement = toNumber(lot.bidIncrementAmount || 0);
 
+      // ── RÈGLE RÉSERVE / MENEUR (2026-11) ─────────────────────────────────────
+      // Source de vérité du MENEUR = enchère `status='winning'` (lot verrouillé).
+      // Récupérée AVANT la validation du montant pour router les HAUSSES DU MENEUR
+      // (manuelle ou plafond) sans passer par le moteur de duel (`resolveProxyBid`),
+      // ce qui éviterait un « duel du meneur contre lui-même ».
+      const existingWinning = await bidRepo.findOne({
+        where: { lotId: lot.id, status: 'winning' } as any,
+        order: { bidTime: 'DESC', createdAt: 'DESC' },
+      });
+      const isLeader =
+        !!existingWinning &&
+        String(existingWinning.bidderUserId || '') === String(actorUserId);
+      // Réserve EXPLOITABLE (> 0) ? La règle « hausse du meneur » ne s'applique
+      // QU'AUX lots AVEC réserve. Sans réserve, on PRÉSERVE le comportement
+      // antérieur (le meneur ne peut pas enchérir contre lui-même).
+      const hasUsableReserve = Number((lot as any).reservePrice) > 0;
+      // Seuil évalué sur le prix EFFECTIF courant (jamais un plafond privé).
+      const reserveReached = isReserveReachedEffective(
+        currentPrice,
+        (lot as any).reservePrice,
+      );
+      const incomingMaxEarly =
+        data?.maxProxyAmount != null && data?.maxProxyAmount !== ''
+          ? toNumber(data.maxProxyAmount)
+          : null;
+      const isProxyEarly = !!data?.isProxy;
+
+      if (isLeader) {
+        // Lot SANS réserve → comportement INCHANGÉ : refus de l'auto-enchère du meneur.
+        if (!hasUsableReserve) {
+          throw new BadRequestException(
+            'Vous êtes déjà le meilleur enchérisseur sur ce lot',
+          );
+        }
+        // Une fois la réserve ATTEINTE (état AVANT l'action), le meneur ne peut plus
+        // relever — ni manuellement, ni son plafond — tant qu'il reste en tête.
+        // Message PRIVÉ, sans révéler le montant de réserve ni un plafond.
+        if (reserveReached) {
+          throw new ForbiddenException(
+            'Vous êtes en tête et le prix de réserve est atteint : vous ne pouvez plus augmenter votre enchère ni votre plafond sur ce lot.',
+          );
+        }
+        // SOUS la réserve : chemin dédié « hausse du meneur » (manuelle ou plafond).
+        // L'action qui FRANCHIT le seuil reste autorisée (état avant < réserve).
+        return await this.handleLeaderRaise({
+          manager,
+          lotRepo,
+          bidRepo,
+          lot,
+          existingWinning: existingWinning!,
+          actorUserId: String(actorUserId),
+          actorEmail: String(actorEmail),
+          actorName: String(actorName || ''),
+          amount,
+          currentPrice,
+          bidIncrement,
+          isProxy: isProxyEarly,
+          incomingMax: incomingMaxEarly,
+        });
+      }
+
       if (hasNoBids) {
         // First bid: must be at least the starting price
         if (amount < startingPrice) {
@@ -329,24 +540,8 @@ export class BidsService {
         }
       }
 
-      const existingWinning = await bidRepo.findOne({
-        where: {
-          lotId: lot.id,
-          status: 'winning',
-        } as any,
-        order: {
-          bidTime: 'DESC',
-          createdAt: 'DESC',
-        },
-      });
-
-      if (
-        existingWinning &&
-        String(existingWinning.bidderUserId || '') === String(actorUserId)
-      ) {
-        throw new BadRequestException('Vous êtes déjà le meilleur enchérisseur sur ce lot');
-      }
-
+      // `existingWinning` déjà récupéré plus haut (verrou lot). Ici l'arrivant est
+      // forcément un TIERS (≠ meneur) : le cas meneur est traité par handleLeaderRaise.
       // ── MOTEUR D'ENCHÈRE AUTOMATIQUE (proxy) ───────────────────────────────
       // Une enchère MANUELLE reste posée au montant saisi. Une enchère PROXY
       // (isProxy + maxProxyAmount) ne mise que le minimum nécessaire et fait
@@ -558,7 +753,10 @@ export class BidsService {
     }
 
     // ── 3. Broadcast real-time bid events to all clients watching this lot ────
-    // Fire-and-forget: WebSocket failures must never block the HTTP response
+    // Fire-and-forget: WebSocket failures must never block the HTTP response.
+    // silentBroadcast = hausse de PLAFOND seule du meneur : rien n'a changé
+    // publiquement (prix/compteur inchangés) → aucune diffusion ni événement.
+    if (!txResult.bid.silentBroadcast) {
     try {
       // bid_created → refreshes the bid history counter + latest bid display
       // NOTE: use 'id' (not 'bidId') so the frontend deduplication check works correctly
@@ -590,6 +788,7 @@ export class BidsService {
       amount: Number(txResult.bid.amount),
       bidderUserId: txResult.bid.bidderUserId,
     }, txResult.bid.bidderUserId);
+    }
     if (txResult.emailData.outbid?.bidderUserId) {
       emitGrowth(this.eventEmitter, 'bid.outbid', {
         lotId: txResult.emailData.outbid.lotId,
