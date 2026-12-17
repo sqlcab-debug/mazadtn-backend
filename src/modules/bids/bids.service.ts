@@ -819,9 +819,12 @@ export class BidsService {
         l.status       AS lot_status,
         l.ends_at      AS lot_ends_at,
         l.current_price AS lot_current_price,
-        l.reference    AS lot_reference
+        l.reference    AS lot_reference,
+        s.status       AS sale_status,
+        s.ends_at      AS sale_ends_at
       FROM mazadtn.bids b
       LEFT JOIN mazadtn.lots l ON l.id = b.lot_id
+      LEFT JOIN mazadtn.sales s ON s.id = l.sale_id
       WHERE b.bidder_user_id = $1
       ORDER BY b.bid_time DESC, b.created_at DESC
       LIMIT 200
@@ -843,6 +846,8 @@ export class BidsService {
       lotEndsAt: r.lot_ends_at || null,
       lotCurrentPrice: r.lot_current_price || '0',
       lotReference: r.lot_reference || '',
+      saleStatus: r.sale_status ?? null,
+      saleEndsAt: r.sale_ends_at ?? null,
     }));
   }
 }
